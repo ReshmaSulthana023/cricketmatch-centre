@@ -1,0 +1,16 @@
+import dotenv from 'dotenv';
+import path from 'path';
+
+dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
+dotenv.config();
+
+export const env = {
+  port: parseInt(process.env.PORT || '5000', 10),
+  nodeEnv: process.env.NODE_ENV || 'development',
+  clientUrl: process.env.CLIENT_URL || 'http://localhost:3000',
+  mongodbUri: process.env.MONGODB_URI || 'mongodb://localhost:27017/krikbuzz-live',
+  jwtSecret: process.env.JWT_SECRET || 'dev_jwt_secret_change_in_production_32chars',
+  groqApiKey: process.env.GROQ_API_KEY || '',
+  aiModel: process.env.AI_MODEL || 'llama-3.1-8b-instant',
+  redisUrl: process.env.REDIS_URL || '',
+};
