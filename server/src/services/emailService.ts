@@ -4,16 +4,17 @@ import { env } from '../config/env';
 let cachedTransporter: Transporter | null = null;
 
 export function isSmtpConfigured(): boolean {
-  return Boolean(env.smtpHost && env.smtpUser && env.smtpPass);
+  return Boolean(env.smtpUser && env.smtpPass && (env.smtpHost || env.smtpUser.includes('@gmail.com')));
 }
 
 function getTransporter(): Transporter | null {
   if (!isSmtpConfigured()) return null;
   if (!cachedTransporter) {
+    const isGmail = !env.smtpHost && env.smtpUser.includes('@gmail.com');
     cachedTransporter = nodemailer.createTransport({
-      host: env.smtpHost,
-      port: env.smtpPort,
-      secure: env.smtpSecure,
+      host: isGmail ? 'smtp.gmail.com' : env.smtpHost,
+      port: isGmail ? 587 : env.smtpPort,
+      secure: isGmail ? false : env.smtpSecure,
       auth: {
         user: env.smtpUser,
         pass: env.smtpPass,

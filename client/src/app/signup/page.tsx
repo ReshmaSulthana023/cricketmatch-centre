@@ -4,17 +4,13 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
-import { CRICKET_TEAMS, POPULAR_PLAYERS } from '@/lib/cricketConstants';
 import { Activity, ArrowLeft, Eye, EyeOff, Heart, Sparkles, UserPlus } from 'lucide-react';
 
 export default function SignupPage() {
   const { signup } = useAuth();
   const router = useRouter();
-  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [favoriteTeam, setFavoriteTeam] = useState('India');
-  const [favoritePlayer, setFavoritePlayer] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -24,10 +20,7 @@ export default function SignupPage() {
     setError('');
     setLoading(true);
     try {
-      await signup(name, email, password, {
-        favoriteTeam,
-        favoritePlayer: favoritePlayer.trim() || undefined,
-      });
+      await signup(email, password);
       router.push('/profile');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Signup failed');
@@ -54,7 +47,7 @@ export default function SignupPage() {
             Build your cricket fan identity.
           </h2>
           <p className="text-sm leading-relaxed text-slate-300">
-            Pick your favorite team and player during signup, unlock live predictions and fan chat, and track your stats in your personal fan profile.
+            Sign up in seconds with your email and password, then pick your favorite cricket team and player in your profile after login.
           </p>
           <div className="space-y-3 text-xs text-slate-300">
             <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-navy-900/70 p-3">
@@ -96,29 +89,12 @@ export default function SignupPage() {
               </span>
             </div>
 
-            <h1 className="text-2xl font-extrabold text-white">Create Fan Account</h1>
+            <h1 className="text-2xl font-extrabold text-white">Sign Up</h1>
             <p className="mt-1 text-xs text-slate-400">
-              Set up your account and favorite cricket picks.
+              Create your account with email and password. You can set your favorite team and player in your profile after login.
             </p>
 
             <form onSubmit={handleSubmit} className="mt-6 space-y-4">
-              <div>
-                <label htmlFor="name" className="mb-1.5 block text-xs font-medium text-slate-300">
-                  Full Name
-                </label>
-                <input
-                  id="name"
-                  type="text"
-                  required
-                  minLength={2}
-                  autoComplete="name"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-cricket-500 focus:outline-none"
-                  placeholder="Virat Fan"
-                />
-              </div>
-
               <div>
                 <label htmlFor="email" className="mb-1.5 block text-xs font-medium text-slate-300">
                   Email Address
@@ -162,52 +138,6 @@ export default function SignupPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label
-                    htmlFor="favoriteTeam"
-                    className="mb-1.5 block text-xs font-medium text-slate-300"
-                  >
-                    Favorite Team
-                  </label>
-                  <select
-                    id="favoriteTeam"
-                    value={favoriteTeam}
-                    onChange={(e) => setFavoriteTeam(e.target.value)}
-                    className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2.5 text-xs text-white focus:border-cricket-500 focus:outline-none"
-                  >
-                    {CRICKET_TEAMS.map((t) => (
-                      <option key={t.name} value={t.name}>
-                        {t.name} ({t.code})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="favoritePlayer"
-                    className="mb-1.5 block text-xs font-medium text-slate-300"
-                  >
-                    Favorite Player (optional)
-                  </label>
-                  <input
-                    id="favoritePlayer"
-                    type="text"
-                    list="popular-players-list"
-                    value={favoritePlayer}
-                    onChange={(e) => setFavoritePlayer(e.target.value)}
-                    placeholder="e.g. Virat Kohli"
-                    className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2.5 text-xs text-white placeholder-slate-500 focus:border-cricket-500 focus:outline-none"
-                  />
-                  <datalist id="popular-players-list">
-                    {POPULAR_PLAYERS.map((p) => (
-                      <option key={p} value={p} />
-                    ))}
-                  </datalist>
-                </div>
-              </div>
-
               {error && (
                 <p role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
                   {error}
@@ -219,14 +149,14 @@ export default function SignupPage() {
                 disabled={loading}
                 className="w-full rounded-xl bg-cricket-500 py-2.5 text-sm font-bold text-navy-950 transition hover:bg-cricket-400 disabled:opacity-50"
               >
-                {loading ? 'Creating account...' : 'Create Account'}
+                {loading ? 'Signing up...' : 'Sign Up'}
               </button>
             </form>
 
             <p className="mt-6 text-center text-xs text-slate-400">
               Already have an account?{' '}
               <Link href="/login" className="font-semibold text-cricket-400 hover:underline">
-                Sign in
+                Sign In
               </Link>
             </p>
           </div>

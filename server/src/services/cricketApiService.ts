@@ -30,6 +30,79 @@ export interface ScheduleMatchItem {
   wickets?: number;
 }
 
+export interface ApiBattingEntry {
+  batsman: string;
+  dismissal: string;
+  runs: number;
+  balls: number;
+  fours: number;
+  sixes: number;
+  strikeRate: number;
+}
+
+export interface ApiBowlingEntry {
+  bowler: string;
+  overs: number;
+  maidens: number;
+  runs: number;
+  wickets: number;
+  economy: number;
+}
+
+export interface ApiInningsScorecard {
+  inning: string;
+  batting: ApiBattingEntry[];
+  bowling: ApiBowlingEntry[];
+  extras?: string;
+  totals?: string;
+}
+
+export interface MatchDetailPayload {
+  _id: string;
+  team1: string;
+  team2: string;
+  status: 'live' | 'upcoming' | 'paused' | 'completed';
+  source: 'simulator' | 'api' | 'manual';
+  seriesName: string;
+  matchFormat: 'T20' | 'ODI' | 'Test';
+  venue: string;
+  scheduledStart: string | null;
+  statusText: string;
+  tossWinner?: string;
+  tossChoice?: string;
+  matchWinner?: string;
+  scores: ScoreInnings[];
+  scorecard: ApiInningsScorecard[];
+  // DB live fields (for simulator / DB matches)
+  totalRuns?: number;
+  wickets?: number;
+  overs?: string;
+  runRate?: number;
+  requiredRunRate?: number | null;
+  targetScore?: number | null;
+  battingTeam?: string;
+  bowlingTeam?: string;
+  striker?: string;
+  nonStriker?: string;
+  currentBowler?: string;
+  batters?: Array<{
+    name: string;
+    runs: number;
+    balls: number;
+    fours: number;
+    sixes: number;
+    isOut: boolean;
+  }>;
+  bowlers?: Array<{
+    name: string;
+    overs: number;
+    balls: number;
+    runsConceded: number;
+    wickets: number;
+  }>;
+  apiError?: string;
+}
+
 export interface MatchScheduleResponse {
   live: ScheduleMatchItem[];
   today: ScheduleMatchItem[];
@@ -187,6 +260,21 @@ async function fetchFromCricketApi(): Promise<{
     const currentJson = (await currentRes.json()) as CricApiResponse;
     const allJson = (await allRes.json()) as CricApiResponse;
 
+    let extraAllData: CricApiMatch[] = [];
+    if (Array.isArray(allJson.data) && allJson.data.length >= 25) {
+      try {
+        const page2Res = await fetch(`${baseUrl}/matches?apikey=${key}&offset=25`, {
+          signal: AbortSignal.timeout(8000),
+        });
+        const page2Json = (await page2Res.json()) as CricApiResponse;
+        if (Array.isArray(page2Json.data)) {
+          extraAllData = page2Json.data;
+        }
+      } catch {
+        // Ignore page 2 errors if page 1 succeeded
+      }
+    }
+
     if (currentJson.status === 'failure' && allJson.status === 'failure') {
       const reason = currentJson.reason || allJson.reason || 'Cricket API returned failure';
       apiCache = { timestamp: Date.now(), live: [], upcoming: [], completed: [], error: reason };
@@ -194,7 +282,7 @@ async function fetchFromCricketApi(): Promise<{
     }
 
     const byId = new Map<string, ScheduleMatchItem>();
-    for (const raw of [...(currentJson.data || []), ...(allJson.data || [])]) {
+    for (const raw of [...(currentJson.data || []), ...(allJson.data || []), ...extraAllData]) {
       if (!raw.id) continue;
       const mapped = mapCricApiMatch(raw);
       if (!byId.has(mapped.id) || mapped.scores.length > (byId.get(mapped.id)?.scores.length || 0)) {
@@ -202,7 +290,22 @@ async function fetchFromCricketApi(): Promise<{
       }
     }
 
-    const all = Array.from(byId.values());
+    const all = Array.from(byId.values()).filter((m) => {
+      // Filter out placeholder TBC vs TBC matches
+      const t1 = m.team1.toLowerCase();
+      const t2 = m.team2.toLowerCase();
+      if ((t1 === 'tbc' || t1 === 'team a') && (t2 === 'tbc' || t2 === 'team b')) {
+        return false;
+      }
+      // Filter out stale "live" matches from days ago that never actually started
+      if (m.status === 'live' && m.scores.length === 0 && m.scheduledStart) {
+        const ageHours = (Date.now() - new Date(m.scheduledStart).getTime()) / 3600_000;
+        if (ageHours > 24 && m.matchFormat !== 'Test') {
+          return false;
+        }
+      }
+      return true;
+    });
     const live = all.filter((m) => m.status === 'live');
     const upcoming = all
       .filter((m) => m.status === 'upcoming')
@@ -210,8 +313,7 @@ async function fetchFromCricketApi(): Promise<{
         const ta = a.scheduledStart ? new Date(a.scheduledStart).getTime() : Number.MAX_SAFE_INTEGER;
         const tb = b.scheduledStart ? new Date(b.scheduledStart).getTime() : Number.MAX_SAFE_INTEGER;
         return ta - tb;
-      })
-      .slice(0, 30);
+      });
     const completed = all
       .filter((m) => m.status === 'completed')
       .sort((a, b) => {
@@ -219,7 +321,7 @@ async function fetchFromCricketApi(): Promise<{
         const tb = b.scheduledStart ? new Date(b.scheduledStart).getTime() : 0;
         return tb - ta;
       })
-      .slice(0, 15);
+      .slice(0, 25);
 
     apiCache = { timestamp: Date.now(), live, upcoming, completed };
     return apiCache;
@@ -273,7 +375,7 @@ export async function ensureScheduledMatches(): Promise<void> {
       matchFormat: 'Test' as const,
       venue: 'Melbourne Cricket Ground (MCG), Melbourne',
       scheduledStart: fixedIstDate(2026, 12, 27, 4, 30),
-      statusText: 'Ongoing today • Day 2 started at 4:30 AM IST (connect CRICKET_API_KEY for live scores)',
+      statusText: 'Ongoing today • Day 2 started at 4:30 AM IST',
       battingTeam: 'Australia',
       bowlingTeam: 'New Zealand',
       striker: 'TBC',
@@ -290,7 +392,7 @@ export async function ensureScheduledMatches(): Promise<void> {
       matchFormat: 'Test' as const,
       venue: 'SuperSport Park, Centurion',
       scheduledStart: fixedIstDate(2026, 12, 27, 13, 30),
-      statusText: 'Ongoing today • Day 2 started at 1:30 PM IST (connect CRICKET_API_KEY for live scores)',
+      statusText: 'Ongoing today • Day 2 started at 1:30 PM IST',
       battingTeam: 'South Africa',
       bowlingTeam: 'England',
       striker: 'TBC',
@@ -307,7 +409,7 @@ export async function ensureScheduledMatches(): Promise<void> {
       matchFormat: 'T20' as const,
       venue: 'Sydney',
       scheduledStart: fixedIstDate(2026, 12, 27, 13, 45),
-      statusText: 'Started at 1:45 PM IST (connect CRICKET_API_KEY for live scores)',
+      statusText: 'Started today at 1:45 PM IST',
       battingTeam: 'Sydney Thunder',
       bowlingTeam: 'Melbourne Renegades',
       striker: 'TBC',
@@ -421,9 +523,13 @@ export async function ensureScheduledMatches(): Promise<void> {
   ];
 
   for (const fixture of realScheduleFixtures) {
+    const { statusText, ...insertFields } = fixture;
     await Match.updateOne(
       { _id: fixture._id },
-      { $setOnInsert: fixture },
+      {
+        $setOnInsert: insertFields,
+        $set: { statusText },
+      },
       { upsert: true }
     );
   }
@@ -506,6 +612,182 @@ function splitTodayTomorrow(matches: ScheduleMatchItem[]): {
   return { today, tomorrow };
 }
 
+const detailCache = new Map<string, { timestamp: number; data: MatchDetailPayload }>();
+
+export async function getApiMatchDetails(matchId: string): Promise<MatchDetailPayload | null> {
+  const rawId = matchId.replace(/^api_/, '');
+  const cached = detailCache.get(matchId);
+  if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+    return cached.data;
+  }
+
+  const fromSchedule =
+    apiCache?.live.find((m) => m.id === matchId) ||
+    apiCache?.upcoming.find((m) => m.id === matchId) ||
+    apiCache?.completed.find((m) => m.id === matchId) ||
+    null;
+
+  if (!isApiConfigured()) {
+    return null;
+  }
+
+  const baseUrl = env.cricketApiUrl.replace(/\/+$/, '');
+  const key = encodeURIComponent(env.cricketApiKey.trim());
+
+  try {
+    const [infoRes, cardRes] = await Promise.all([
+      fetch(`${baseUrl}/match_info?apikey=${key}&id=${encodeURIComponent(rawId)}`, {
+        signal: AbortSignal.timeout(8000),
+      }),
+      fetch(`${baseUrl}/match_scorecard?apikey=${key}&id=${encodeURIComponent(rawId)}`, {
+        signal: AbortSignal.timeout(8000),
+      }).catch(() => null),
+    ]);
+
+    const infoJson = (await infoRes.json()) as {
+      status?: string;
+      reason?: string;
+      data?: CricApiMatch & {
+        tossWinner?: string;
+        tossChoice?: string;
+        matchWinner?: string;
+      };
+    };
+
+    const cardJson = cardRes
+      ? ((await cardRes.json().catch(() => ({}))) as {
+          status?: string;
+          reason?: string;
+          data?: {
+            scorecard?: Array<{
+              inning?: string;
+              batting?: Array<{
+                batsman?: { name?: string };
+                'dismissal-text'?: string;
+                dismissal?: string;
+                r?: number;
+                b?: number;
+                '4s'?: number;
+                '6s'?: number;
+                sr?: number;
+              }>;
+              bowling?: Array<{
+                bowler?: { name?: string };
+                o?: number;
+                m?: number;
+                r?: number;
+                w?: number;
+                eco?: number;
+              }>;
+              extras?: { r?: number; b?: number; lb?: number; w?: number; nb?: number };
+              totals?: { R?: number; O?: number; W?: number };
+            }>;
+          };
+        })
+      : null;
+
+    const info = infoJson.data;
+    if (!info && !fromSchedule) {
+      return null;
+    }
+
+    const mapped = info ? mapCricApiMatch(info) : fromSchedule!;
+    const scorecard: ApiInningsScorecard[] = (cardJson?.data?.scorecard || []).map((inn) => ({
+      inning: inn.inning || 'Innings',
+      batting: (inn.batting || []).map((b) => ({
+        batsman: b.batsman?.name || 'Batter',
+        dismissal: b['dismissal-text'] || b.dismissal || 'not out',
+        runs: Number(b.r || 0),
+        balls: Number(b.b || 0),
+        fours: Number(b['4s'] || 0),
+        sixes: Number(b['6s'] || 0),
+        strikeRate: Number(b.sr || 0),
+      })),
+      bowling: (inn.bowling || []).map((bw) => ({
+        bowler: bw.bowler?.name || 'Bowler',
+        overs: Number(bw.o || 0),
+        maidens: Number(bw.m || 0),
+        runs: Number(bw.r || 0),
+        wickets: Number(bw.w || 0),
+        economy: Number(bw.eco || 0),
+      })),
+      extras: inn.extras
+        ? `Total ${inn.extras.r ?? 0} (b ${inn.extras.b ?? 0}, lb ${inn.extras.lb ?? 0}, w ${inn.extras.w ?? 0}, nb ${inn.extras.nb ?? 0})`
+        : undefined,
+      totals: inn.totals
+        ? `${inn.totals.R ?? 0}/${inn.totals.W ?? 0} (${inn.totals.O ?? 0} ov)`
+        : undefined,
+    }));
+
+    const payload: MatchDetailPayload = {
+      _id: mapped.id,
+      team1: mapped.team1,
+      team2: mapped.team2,
+      status: mapped.status,
+      source: 'api',
+      seriesName: mapped.seriesName,
+      matchFormat: mapped.matchFormat,
+      venue: mapped.venue,
+      scheduledStart: mapped.scheduledStart,
+      statusText: mapped.statusText,
+      tossWinner: info?.tossWinner,
+      tossChoice: info?.tossChoice,
+      matchWinner:
+        info?.matchWinner ||
+        (mapped.status === 'completed' && mapped.statusText.toLowerCase().includes('won')
+          ? mapped.statusText
+          : undefined),
+      scores: mapped.scores,
+      scorecard,
+      apiError:
+        infoJson.status === 'failure'
+          ? infoJson.reason
+          : cardJson?.status === 'failure'
+          ? cardJson.reason
+          : undefined,
+    };
+
+    detailCache.set(matchId, { timestamp: Date.now(), data: payload });
+    return payload;
+  } catch (err) {
+    if (fromSchedule) {
+      return {
+        _id: fromSchedule.id,
+        team1: fromSchedule.team1,
+        team2: fromSchedule.team2,
+        status: fromSchedule.status,
+        source: 'api',
+        seriesName: fromSchedule.seriesName,
+        matchFormat: fromSchedule.matchFormat,
+        venue: fromSchedule.venue,
+        scheduledStart: fromSchedule.scheduledStart,
+        statusText: fromSchedule.statusText,
+        scores: fromSchedule.scores,
+        scorecard: [],
+        apiError: err instanceof Error ? err.message : 'Unable to fetch full scorecard',
+      };
+    }
+    return null;
+  }
+}
+
+export async function findApiMatchByTeams(
+  team1: string,
+  team2: string
+): Promise<MatchDetailPayload | null> {
+  if (!isApiConfigured()) return null;
+  const data = await fetchFromCricketApi();
+  const t1 = team1.toLowerCase();
+  const t2 = team2.toLowerCase();
+  const found = [...data.live, ...data.upcoming, ...data.completed].find((m) => {
+    const m1 = m.team1.toLowerCase();
+    const m2 = m.team2.toLowerCase();
+    return (m1.includes(t1) && m2.includes(t2)) || (m1.includes(t2) && m2.includes(t1));
+  });
+  if (!found) return null;
+  return getApiMatchDetails(found.id);
+}
+
 export async function getMatchSchedule(forceRefresh = false): Promise<MatchScheduleResponse> {
   if (forceRefresh) {
     apiCache = null;
@@ -532,15 +814,37 @@ export async function getMatchSchedule(forceRefresh = false): Promise<MatchSched
       apiData.live.length > 0 || apiData.upcoming.length > 0 || apiData.completed.length > 0;
 
     if (hasRealData) {
-      const combinedUpcoming = apiData.upcoming;
-      const { today, tomorrow } = splitTodayTomorrow([...apiData.live, ...combinedUpcoming]);
+      // Merge verified DB fixtures with API matches (prefer API if same teams + same IST day)
+      const seenKeys = new Set(
+        [...apiData.live, ...apiData.upcoming].map((m) => {
+          const day = m.scheduledStart ? getIstDateKey(new Date(m.scheduledStart)) : '';
+          return `${m.team1.toLowerCase()}|${m.team2.toLowerCase()}|${day}`;
+        })
+      );
+
+      const extraDbLive = dbLiveReal.filter((m) => {
+        const day = m.scheduledStart ? getIstDateKey(new Date(m.scheduledStart)) : '';
+        return !seenKeys.has(`${m.team1.toLowerCase()}|${m.team2.toLowerCase()}|${day}`);
+      });
+      const extraDbUpcoming = dbUpcoming.filter((m) => {
+        const day = m.scheduledStart ? getIstDateKey(new Date(m.scheduledStart)) : '';
+        return !seenKeys.has(`${m.team1.toLowerCase()}|${m.team2.toLowerCase()}|${day}`);
+      });
+
+      const combinedLive = [...apiData.live, ...extraDbLive];
+      const combinedUpcoming = [...extraDbUpcoming, ...apiData.upcoming].sort((a, b) => {
+        const ta = a.scheduledStart ? new Date(a.scheduledStart).getTime() : Number.MAX_SAFE_INTEGER;
+        const tb = b.scheduledStart ? new Date(b.scheduledStart).getTime() : Number.MAX_SAFE_INTEGER;
+        return ta - tb;
+      });
+      const { today, tomorrow } = splitTodayTomorrow([...combinedLive, ...combinedUpcoming]);
 
       return {
-        live: apiData.live,
+        live: combinedLive,
         today,
         tomorrow,
         upcoming: combinedUpcoming,
-        completed: apiData.completed,
+        completed: apiData.completed.length > 0 ? apiData.completed : dbCompleted,
         demoMatch,
         dataSource: 'cricketdata-api',
         apiConfigured: true,

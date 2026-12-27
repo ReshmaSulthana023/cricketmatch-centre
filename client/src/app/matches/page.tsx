@@ -48,7 +48,10 @@ function MatchCard({ item }: { item: ScheduleMatchItem }) {
   const countdown = item.status === 'upcoming' ? formatCountdown(item.scheduledStart) : null;
 
   return (
-    <article className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-navy-900 p-5 shadow-lg transition hover:border-slate-700">
+    <Link
+      href={`/matches/${encodeURIComponent(item.id)}`}
+      className="group flex flex-col justify-between rounded-2xl border border-slate-800 bg-navy-900 p-5 shadow-lg transition hover:-translate-y-0.5 hover:border-cricket-500/50 hover:shadow-xl"
+    >
       <div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -90,6 +93,13 @@ function MatchCard({ item }: { item: ScheduleMatchItem }) {
           {item.team1} <span className="text-slate-500">vs</span> {item.team2}
         </h3>
 
+        {item.scheduledStart && (
+          <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg border border-sky-500/25 bg-sky-500/10 px-2.5 py-1 text-xs font-semibold text-sky-300">
+            <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>{formatDateTime(item.scheduledStart)}</span>
+          </div>
+        )}
+
         {item.scores.length > 0 && (
           <div className="mt-3 space-y-1.5 rounded-xl bg-slate-950/70 p-3 text-xs">
             {item.scores.map((sc, i) => (
@@ -111,14 +121,22 @@ function MatchCard({ item }: { item: ScheduleMatchItem }) {
           <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden="true" />
           <span className="truncate">{item.venue}</span>
         </div>
-        {item.scheduledStart && (
-          <div className="flex items-center gap-1.5">
-            <Calendar className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden="true" />
-            <span>{formatDateTime(item.scheduledStart)}</span>
-          </div>
-        )}
+        <div className="flex items-center justify-between pt-1">
+          {item.scheduledStart ? (
+            <div className="flex items-center gap-1.5">
+              <Calendar className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden="true" />
+              <span>{formatDateTime(item.scheduledStart)}</span>
+            </div>
+          ) : (
+            <span />
+          )}
+          <span className="inline-flex items-center gap-1 font-semibold text-cricket-400 group-hover:translate-x-0.5 transition">
+            Scorecard &amp; Details
+            <ArrowRight className="h-3 w-3" aria-hidden="true" />
+          </span>
+        </div>
       </div>
-    </article>
+    </Link>
   );
 }
 
@@ -233,7 +251,7 @@ export default function MatchesSchedulePage() {
               { key: 'live', label: `Live (${data?.live.length ?? 0})` },
               { key: 'today', label: `Today (${data?.today.length ?? 0})` },
               { key: 'tomorrow', label: `Tomorrow (${data?.tomorrow.length ?? 0})` },
-              { key: 'upcoming', label: `All Upcoming (${data?.upcoming.length ?? 0})` },
+              { key: 'upcoming', label: `All Scheduled (${data?.upcoming.length ?? 0})` },
               { key: 'completed', label: `Completed (${data?.completed.length ?? 0})` },
             ] as const
           ).map((t) => (

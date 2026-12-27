@@ -17,7 +17,7 @@ import { authenticateJWT, AuthRequest } from '../middleware/auth';
 const router = Router();
 
 const signupSchema = z.object({
-  name: z.string().trim().min(2, 'Name must be at least 2 characters').max(80),
+  name: z.string().trim().min(2, 'Name must be at least 2 characters').max(80).optional(),
   email: z.string().trim().email('Invalid email address').toLowerCase(),
   password: z.string().min(6, 'Password must be at least 6 characters').max(128),
   favoriteTeam: z.string().trim().max(60).optional(),
@@ -52,7 +52,7 @@ function serializeUser(user: IUser) {
     email: user.email,
     role: user.role,
     bio: user.bio || '',
-    favoriteTeam: user.favoriteTeam || 'India',
+    favoriteTeam: user.favoriteTeam || '',
     favoritePlayer: user.favoritePlayer || '',
     favoriteFormat: user.favoriteFormat || 'T20',
     location: user.location || '',
@@ -121,14 +121,23 @@ router.post('/signup', validateBody(signupSchema), async (req: Request, res: Res
       return;
     }
 
+    const derivedName =
+      name && name.trim().length >= 2
+        ? name.trim()
+        : email
+            .split('@')[0]
+            .replace(/[._-]+/g, ' ')
+            .replace(/\b\w/g, (c: string) => c.toUpperCase())
+            .slice(0, 60);
+
     const passwordHash = await bcrypt.hash(password, 10);
     // Role is always forced to 'fan' on public signup
     const user = await User.create({
-      name,
+      name: derivedName.length >= 2 ? derivedName : 'Cricket Fan',
       email,
       passwordHash,
       role: 'fan',
-      favoriteTeam: favoriteTeam || 'India',
+      favoriteTeam: favoriteTeam || '',
       favoritePlayer: favoritePlayer || '',
     });
 

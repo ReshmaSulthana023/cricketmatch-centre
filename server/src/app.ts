@@ -1,4 +1,7 @@
+import Groq from 'groq-sdk';
+import mongoose from 'mongoose';
 import express from 'express';
+import { isSmtpConfigured } from './services/emailService';
 import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
@@ -18,6 +21,7 @@ export function createApp() {
           new Set([
             ...env.clientUrl.split(',').map((s) => s.trim()).filter(Boolean),
             'http://localhost:3000',
+            'http://localhost:3001',
           ])
         );
 
@@ -39,6 +43,73 @@ export function createApp() {
 
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', timestamp: new Date().toISOString() });
+  });
+
+  app.get('/api/health/apis', async (_req, res) => {
+    const mongoStates: Record<number, string> = {
+      0: 'disconnected',
+      1: 'connected',
+      2: 'connecting',
+      3: 'disconnecting',
+    };
+    const mongodbStatus = {
+      connected: mongoose.connection.readyState === 1,
+      state: mongoStates[mongoose.connection.readyState] || 'unknown',
+    };
+
+    let groqStatus: { configured: boolean; working: boolean; model: string; error?: string } = {
+      configured: Boolean(env.groqApiKey && env.groqApiKey !== 'your_groq_api_key_here'),
+      working: false,
+      model: env.aiModel,
+    };
+
+    if (groqStatus.configured) {
+      try {
+        const groq = new Groq({ apiKey: env.groqApiKey });
+        await groq.models.list();
+        groqStatus.working = true;
+      } catch (err) {
+        groqStatus.error = err instanceof Error ? err.message : 'Groq API check failed';
+      }
+    }
+
+    let cricketApiStatus: {
+      configured: boolean;
+      working: boolean;
+      matchesCount?: number;
+      error?: string;
+    } = {
+      configured: Boolean(env.cricketApiKey && env.cricketApiKey.trim().length > 5),
+      working: false,
+    };
+
+    if (cricketApiStatus.configured) {
+      try {
+        const baseUrl = env.cricketApiUrl.replace(/\/+$/, '');
+        const key = encodeURIComponent(env.cricketApiKey.trim());
+        const apiRes = await fetch(`${baseUrl}/matches?apikey=${key}&offset=0`, {
+          signal: AbortSignal.timeout(8000),
+        });
+        const json = (await apiRes.json()) as { status?: string; reason?: string; data?: unknown[] };
+        if (json.status === 'success') {
+          cricketApiStatus.working = true;
+          cricketApiStatus.matchesCount = Array.isArray(json.data) ? json.data.length : 0;
+        } else {
+          cricketApiStatus.error = json.reason || `API status: ${json.status || apiRes.status}`;
+        }
+      } catch (err) {
+        cricketApiStatus.error = err instanceof Error ? err.message : 'Cricket API check failed';
+      }
+    }
+
+    res.json({
+      status: 'ok',
+      timestamp: new Date().toISOString(),
+      mongodb: mongodbStatus,
+      groq: groqStatus,
+      cricketApi: cricketApiStatus,
+      smtp: { configured: isSmtpConfigured() },
+    });
   });
 
   app.use('/api/auth', authLimiter, authRoutes);

@@ -18,10 +18,17 @@ export async function apiFetch<T>(
     headers['Authorization'] = `Bearer ${token}`;
   }
 
-  const res = await fetch(`${API_URL}${path}`, {
-    ...options,
-    headers,
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, {
+      ...options,
+      headers,
+    });
+  } catch {
+    throw new Error(
+      `Cannot connect to backend server (${API_URL}). Please make sure the server is running.`
+    );
+  }
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {

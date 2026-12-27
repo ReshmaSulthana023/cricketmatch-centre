@@ -43,7 +43,7 @@ export default function ProfilePage() {
 
   const [name, setName] = useState('');
   const [bio, setBio] = useState('');
-  const [favoriteTeam, setFavoriteTeam] = useState('India');
+  const [favoriteTeam, setFavoriteTeam] = useState('');
   const [favoritePlayer, setFavoritePlayer] = useState('');
   const [favoriteFormat, setFavoriteFormat] = useState<CricketFormat>('T20');
   const [location, setLocation] = useState('');
@@ -61,7 +61,7 @@ export default function ProfilePage() {
     if (!user) return;
     setName(user.name || '');
     setBio(user.bio || '');
-    setFavoriteTeam(user.favoriteTeam || 'India');
+    setFavoriteTeam(user.favoriteTeam || '');
     setFavoritePlayer(user.favoritePlayer || '');
     setFavoriteFormat(user.favoriteFormat || 'T20');
     setLocation(user.location || '');
@@ -126,7 +126,7 @@ export default function ProfilePage() {
                 href="/signup"
                 className="rounded-xl border border-slate-700 bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
               >
-                Create Account
+                Sign Up
               </Link>
             </div>
           </section>
@@ -230,6 +230,85 @@ export default function ProfilePage() {
               </div>
             </section>
 
+            {/* Onboarding Prompt for Favorite Team & Player after login */}
+            {(!user.favoriteTeam || !user.favoritePlayer) && !editing && (
+              <section
+                aria-label="Complete your cricket preferences"
+                className="rounded-3xl border border-cricket-500/40 bg-gradient-to-br from-cricket-500/10 via-navy-900 to-navy-900 p-6 shadow-xl"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="flex items-center gap-2 text-base font-extrabold text-white">
+                      <Heart className="h-4 w-4 text-rose-400" aria-hidden="true" />
+                      Pick Your Favorite Team &amp; Player
+                    </h2>
+                    <p className="mt-1 text-xs text-slate-300">
+                      Complete your cricket profile — your picks are saved to your MongoDB account.
+                    </p>
+                  </div>
+                </div>
+
+                <form onSubmit={handleSave} className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3 sm:items-end">
+                  <div>
+                    <label htmlFor="onboard-team" className="mb-1.5 block text-xs font-medium text-slate-300">
+                      Favorite Cricket Team
+                    </label>
+                    <select
+                      id="onboard-team"
+                      required
+                      value={favoriteTeam}
+                      onChange={(e) => setFavoriteTeam(e.target.value)}
+                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white focus:border-cricket-500 focus:outline-none"
+                    >
+                      <option value="">Select favorite team...</option>
+                      {CRICKET_TEAMS.map((t) => (
+                        <option key={t.name} value={t.name}>
+                          {t.name} ({t.code})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="onboard-player" className="mb-1.5 block text-xs font-medium text-slate-300">
+                      Favorite Cricket Player
+                    </label>
+                    <input
+                      id="onboard-player"
+                      type="text"
+                      required
+                      maxLength={80}
+                      list="onboard-players-list"
+                      value={favoritePlayer}
+                      onChange={(e) => setFavoritePlayer(e.target.value)}
+                      placeholder="e.g. Virat Kohli"
+                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-cricket-500 focus:outline-none"
+                    />
+                    <datalist id="onboard-players-list">
+                      {POPULAR_PLAYERS.map((p) => (
+                        <option key={p} value={p} />
+                      ))}
+                    </datalist>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={saving || !favoriteTeam || !favoritePlayer.trim()}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-cricket-500 px-5 py-2.5 text-sm font-bold text-navy-950 transition hover:bg-cricket-400 disabled:opacity-50"
+                  >
+                    <Save className="h-4 w-4" aria-hidden="true" />
+                    {saving ? 'Saving...' : 'Save Preferences'}
+                  </button>
+                </form>
+
+                {error && (
+                  <p role="alert" className="mt-2 text-xs text-rose-400">
+                    {error}
+                  </p>
+                )}
+              </section>
+            )}
+
             {/* Live Fan Stats */}
             <section aria-label="Your fan statistics" className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <div className="rounded-2xl border border-slate-800 bg-navy-900 p-4">
@@ -326,6 +405,7 @@ export default function ProfilePage() {
                       onChange={(e) => setFavoriteTeam(e.target.value)}
                       className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 text-sm text-white focus:border-cricket-500 focus:outline-none"
                     >
+                      <option value="">Select favorite team...</option>
                       {CRICKET_TEAMS.map((t) => (
                         <option key={t.name} value={t.name}>
                           {t.name} ({t.code})

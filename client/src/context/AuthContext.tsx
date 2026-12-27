@@ -26,7 +26,7 @@ interface AuthContextValue {
   login: (email: string, password: string) => Promise<void>;
   requestEmailOtp: (email: string) => Promise<OtpRequestResponse>;
   verifyEmailOtp: (email: string, otp: string, name?: string) => Promise<{ isNewUser: boolean }>;
-  signup: (name: string, email: string, password: string, options?: SignupOptions) => Promise<void>;
+  signup: (email: string, password: string, name?: string) => Promise<void>;
   refreshProfile: () => Promise<void>;
   updateProfile: (input: ProfileUpdateInput) => Promise<User>;
   logout: () => void;
@@ -121,19 +121,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signup = async (
-    name: string,
     email: string,
     password: string,
-    options?: SignupOptions
+    name?: string
   ) => {
     const data = await apiFetch<{ token: string; user: User }>('/api/auth/signup', {
       method: 'POST',
       body: JSON.stringify({
-        name,
         email,
         password,
-        ...(options?.favoriteTeam ? { favoriteTeam: options.favoriteTeam } : {}),
-        ...(options?.favoritePlayer ? { favoritePlayer: options.favoritePlayer } : {}),
+        ...(name && name.trim().length >= 2 ? { name: name.trim() } : {}),
       }),
     });
     persistSession(data.token, data.user);

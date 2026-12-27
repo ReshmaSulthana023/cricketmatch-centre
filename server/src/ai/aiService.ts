@@ -7,15 +7,87 @@ import { broadcastMatchEvent } from '../sockets/hub';
 import { calculateRequiredRunRate, calculateRunRate, formatOvers } from '../services/cricketScoring';
 
 let groqClient: Groq | null = null;
+let resolvedGroqModel: string | null = null;
+let availableGroqModels: string[] = [];
+let groqCooldownUntil = 0;
 
 function getGroq(): Groq | null {
   if (!env.groqApiKey || env.groqApiKey === 'your_groq_api_key_here') {
+    return null;
+  }
+  if (Date.now() < groqCooldownUntil) {
     return null;
   }
   if (!groqClient) {
     groqClient = new Groq({ apiKey: env.groqApiKey });
   }
   return groqClient;
+}
+
+const PREFERRED_MODELS = [
+  'llama-3.3-70b-versatile',
+  'llama-3.1-8b-instant',
+  'qwen/qwen3-32b',
+  'gemma2-9b-it',
+  'llama3-8b-8192',
+  'openai/gpt-oss-20b',
+];
+
+async function getActiveGroqModel(groq: Groq): Promise<string> {
+  if (resolvedGroqModel) return resolvedGroqModel;
+  try {
+    const list = await groq.models.list();
+    const ids = (list.data || [])
+      .map((m) => m.id)
+      .filter((id) => id && !/whisper|guard|tts|embed|orpheus|playai/i.test(id));
+    availableGroqModels = ids;
+    if (ids.includes(env.aiModel)) {
+      resolvedGroqModel = env.aiModel;
+    } else {
+      resolvedGroqModel =
+        PREFERRED_MODELS.find((m) => ids.includes(m)) || ids[0] || env.aiModel;
+    }
+    console.log(`[AI] Using Groq model: ${resolvedGroqModel}`);
+  } catch {
+    resolvedGroqModel = env.aiModel;
+  }
+  return resolvedGroqModel;
+}
+
+function handleGroqError(err: unknown, context: string): void {
+  const status = (err as { status?: number })?.status;
+  if (status === 429) {
+    // Rotate to next available model if any, or cool down for 5 minutes to avoid log spam
+    const nextModel = availableGroqModels.find((m) => m !== resolvedGroqModel);
+    if (nextModel) {
+      console.warn(`[AI] Rate limit on ${resolvedGroqModel} (${context}) — switching to ${nextModel}`);
+      resolvedGroqModel = nextModel;
+    } else {
+      console.warn(`[AI] Groq rate limit reached (${context}) — using grounded deterministic fallback for 5m`);
+      groqCooldownUntil = Date.now() + 5 * 60_000;
+    }
+    return;
+  }
+  console.warn(`[AI] ${context} fallback:`, err instanceof Error ? err.message : err);
+}
+
+function buildDeterministicCommentary(ctx: BallCommentaryContext): string {
+  if (ctx.wicket) {
+    return `WICKET! ${ctx.bowler} strikes! ${ctx.batter} is ${ctx.wicketType || 'out'} at ${ctx.over}.${ctx.ball}!`;
+  }
+  if (ctx.runs === 6) {
+    return `MASSIVE SIX! ${ctx.batter} launches ${ctx.bowler} over the boundary!`;
+  }
+  if (ctx.runs === 4) {
+    return `FOUR! Crisp boundary by ${ctx.batter} off ${ctx.bowler}.`;
+  }
+  if (ctx.extraType) {
+    return `${ctx.extraType.toUpperCase()}! ${ctx.runs} extra run${ctx.runs !== 1 ? 's' : ''} added to the score.`;
+  }
+  if (ctx.runs === 0) {
+    return `Dot ball! Tight delivery from ${ctx.bowler} to ${ctx.batter}.`;
+  }
+  return `${ctx.batter} picks up ${ctx.runs} run${ctx.runs > 1 ? 's' : ''} off ${ctx.bowler}.`;
 }
 
 const REFUSAL_MESSAGE = "I don't have enough match data to answer that question accurately.";
@@ -50,7 +122,9 @@ export function generateBallCommentaryAsync(
       let text = '';
 
       if (groq) {
-        const prompt = `Write exactly ONE short, exciting cricket commentary sentence (max 20 words) describing ONLY this delivery. Do NOT invent any statistics, scores, records, or player history.
+        try {
+          const model = await getActiveGroqModel(groq);
+          const prompt = `Write exactly ONE short, exciting cricket commentary sentence (max 20 words) describing ONLY this delivery. Do NOT invent any statistics, scores, records, or player history.
 Over: ${ctx.over}.${ctx.ball}
 Batter: ${ctx.batter}
 Bowler: ${ctx.bowler}
@@ -58,28 +132,20 @@ Runs on this ball: ${ctx.runs}
 Wicket: ${ctx.wicket ? `Yes (${ctx.wicketType || 'out'})` : 'No'}
 Extra: ${ctx.extraType || 'None'}`;
 
-        const completion = await groq.chat.completions.create({
-          model: env.aiModel,
-          messages: [{ role: 'user', content: prompt }],
-          temperature: 0.6,
-          max_tokens: 60,
-        });
-        text = completion.choices[0]?.message?.content?.trim() || '';
-      } else {
-        // Deterministic fallback grounded strictly in delivery data
-        if (ctx.wicket) {
-          text = `WICKET! ${ctx.bowler} strikes! ${ctx.batter} is ${ctx.wicketType || 'out'} at ${ctx.over}.${ctx.ball}!`;
-        } else if (ctx.runs === 6) {
-          text = `MASSIVE SIX! ${ctx.batter} launches ${ctx.bowler} over the boundary!`;
-        } else if (ctx.runs === 4) {
-          text = `FOUR! Crisp boundary by ${ctx.batter} off ${ctx.bowler}.`;
-        } else if (ctx.extraType) {
-          text = `${ctx.extraType.toUpperCase()}! ${ctx.runs} extra run${ctx.runs !== 1 ? 's' : ''} added to the score.`;
-        } else if (ctx.runs === 0) {
-          text = `Dot ball! Tight delivery from ${ctx.bowler} to ${ctx.batter}.`;
-        } else {
-          text = `${ctx.batter} picks up ${ctx.runs} run${ctx.runs > 1 ? 's' : ''} off ${ctx.bowler}.`;
+          const completion = await groq.chat.completions.create({
+            model,
+            messages: [{ role: 'user', content: prompt }],
+            temperature: 0.6,
+            max_tokens: 60,
+          });
+          text = completion.choices[0]?.message?.content?.trim() || '';
+        } catch (err) {
+          handleGroqError(err, `Commentary seq ${seq}`);
         }
+      }
+
+      if (!text) {
+        text = buildDeterministicCommentary(ctx);
       }
 
       if (!text) {
@@ -144,8 +210,9 @@ export async function moderateChatMessage(text: string): Promise<{ allowed: bool
   }
 
   try {
+    const model = await getActiveGroqModel(groq);
     const completion = await groq.chat.completions.create({
-      model: env.aiModel,
+      model,
       messages: [
         {
           role: 'system',
@@ -247,9 +314,7 @@ export async function answerMatchQuestion(matchId: string, question: string): Pr
     bowlers: sortedBowlers.slice(0, 5),
   };
 
-  const groq = getGroq();
-  if (!groq) {
-    // Deterministic grounded fallback — explicitly refuses unanswerable / out-of-scope questions
+  const answerDeterministically = (): string => {
     const q = question.toLowerCase();
 
     const unanswerable = [
@@ -267,68 +332,77 @@ export async function answerMatchQuestion(matchId: string, question: string): Pr
 
     if (q.includes('top scorer') || q.includes('most runs') || q.includes('highest scorer') || q.includes('leading scorer')) {
       return topScorer
-        ? `${topScorer.name} is the top scorer with ${topScorer.runs} runs off ${topScorer.balls} balls (${topScorer.fours} fours, ${topScorer.sixes} sixes).`
+        ? `Top Scorer: ${topScorer.name} has scored ${topScorer.runs} runs off ${topScorer.balls} balls (${topScorer.fours} fours, ${topScorer.sixes} sixes).\n\nMatch Context: ${match.battingTeam} is currently ${match.totalRuns}/${match.wickets} in ${oversStr} overs (CRR: ${runRate}).`
         : REFUSAL_MESSAGE;
     }
     if (q.includes('striker') || q.includes('batting now') || q.includes('at the crease')) {
-      return `${match.striker} is on strike with ${match.nonStriker} at the non-striker's end.`;
+      return `At the Crease: ${match.striker} is on strike with ${match.nonStriker} at the non-striker's end, facing ${match.currentBowler}.\n\nScore: ${match.battingTeam} is ${match.totalRuns}/${match.wickets} in ${oversStr} overs.`;
     }
     if (q.includes('run rate') || q.includes('crr') || q.includes('rrr')) {
-      return `The current run rate is ${runRate}${reqRate !== null ? `, and the required run rate is ${reqRate}` : ''}.`;
+      return `Run Rate Summary:\n• Current Run Rate (CRR): ${runRate}${reqRate !== null ? `\n• Required Run Rate (RRR): ${reqRate}` : ''}\n• Score: ${match.battingTeam} is ${match.totalRuns}/${match.wickets} after ${oversStr} overs (${oversRemaining} overs remaining).`;
     }
     if (q.includes('wicket')) {
-      return `${match.wickets} wicket${match.wickets !== 1 ? 's' : ''} have fallen so far in innings ${match.currentInnings}. Top bowler: ${facts.topBowler}.`;
+      return `Wickets Update: ${match.wickets} wicket${match.wickets !== 1 ? 's' : ''} ${match.wickets === 1 ? 'has' : 'have'} fallen so far in innings ${match.currentInnings}.\n\nTop Bowler: ${facts.topBowler}\nCurrent Score: ${match.battingTeam} ${match.totalRuns}/${match.wickets} (${oversStr} ov).`;
     }
     if (q.includes('bowler') || q.includes('bowling')) {
-      return `${match.currentBowler} is the current bowler. Best figures so far: ${facts.topBowler}.`;
+      return `Bowling Update: ${match.currentBowler} is currently bowling for ${match.bowlingTeam}.\n\nBest Figures So Far: ${facts.topBowler}\nScore: ${match.battingTeam} ${match.totalRuns}/${match.wickets} in ${oversStr} overs.`;
     }
     if (q.includes('six')) {
-      return `${sixesCount} six${sixesCount !== 1 ? 'es' : ''} have been hit in the current innings.`;
+      return `Boundaries Update: ${sixesCount} six${sixesCount !== 1 ? 'es' : ''} and ${foursCount} four${foursCount !== 1 ? 's' : ''} have been hit in innings ${match.currentInnings} so far (${match.battingTeam} ${match.totalRuns}/${match.wickets} in ${oversStr} overs).`;
     }
     if (q.includes('four') || q.includes('boundar')) {
-      return `${foursCount} four${foursCount !== 1 ? 's' : ''} and ${sixesCount} six${sixesCount !== 1 ? 'es' : ''} have been hit in the current innings.`;
+      return `Boundaries Update: ${foursCount} four${foursCount !== 1 ? 's' : ''} and ${sixesCount} six${sixesCount !== 1 ? 'es' : ''} have been hit in innings ${match.currentInnings} (${match.battingTeam} ${match.totalRuns}/${match.wickets} in ${oversStr} overs).`;
     }
     if (q.includes('dot')) {
-      return `There have been ${dotsCount} dot balls in the current innings.`;
+      return `Dot Balls: There have been ${dotsCount} dot balls in innings ${match.currentInnings} so far, keeping the current run rate at ${runRate} (${match.battingTeam} ${match.totalRuns}/${match.wickets} in ${oversStr} overs).`;
     }
     if (q.includes('extra') || q.includes('wide') || q.includes('no ball')) {
-      return `${extrasCount} extra run${extrasCount !== 1 ? 's' : ''} have been conceded in the current innings.`;
+      return `Extras Conceded: ${extrasCount} extra run${extrasCount !== 1 ? 's' : ''} have been conceded by ${match.bowlingTeam} in innings ${match.currentInnings} (${match.battingTeam} ${match.totalRuns}/${match.wickets}).`;
     }
     if (q.includes('best over') || q.includes('highest over') || q.includes('biggest over')) {
       return bestOver
-        ? `The highest-scoring over so far is Over ${bestOver.over + 1} with ${bestOver.runs} runs.`
+        ? `Highest-Scoring Over: Over ${bestOver.over + 1} is the biggest over of innings ${match.currentInnings} with ${bestOver.runs} runs.`
         : REFUSAL_MESSAGE;
     }
     if (q.includes('last over')) {
-      return facts.lastOverSummary;
+      return `Last Over Summary: ${facts.lastOverSummary}.\n\nOverall Score: ${match.battingTeam} is ${match.totalRuns}/${match.wickets} in ${oversStr} overs (CRR: ${runRate}).`;
     }
     if (q.includes('remaining') || q.includes('overs left')) {
-      return `${oversRemaining} overs are remaining in this innings.`;
+      return `Overs Remaining: ${oversRemaining} overs are left in innings ${match.currentInnings}. ${match.battingTeam} is currently at ${match.totalRuns}/${match.wickets} (CRR: ${runRate}).`;
     }
     if (q.includes('required') || q.includes('target') || q.includes('need')) {
       return match.targetScore
-        ? `${match.battingTeam} needs ${Math.max(0, match.targetScore - match.totalRuns)} more runs to win (target: ${match.targetScore}, RRR: ${reqRate}).`
-        : `${match.battingTeam} is batting first in innings 1 (${match.totalRuns}/${match.wickets} in ${oversStr} overs).`;
+        ? `Chase Equation:\n• Target: ${match.targetScore}\n• Current Score: ${match.battingTeam} ${match.totalRuns}/${match.wickets} (${oversStr} ov)\n• Needed: ${Math.max(0, match.targetScore - match.totalRuns)} runs from ${oversRemaining} overs (RRR: ${reqRate}).`
+        : `${match.battingTeam} is batting first in innings 1 and is currently ${match.totalRuns}/${match.wickets} in ${oversStr} overs (CRR: ${runRate}).`;
     }
     if (q.includes('score') || q.includes('match') || q.includes('status') || q.includes('summary')) {
-      return `${match.battingTeam} is ${match.totalRuns}/${match.wickets} in ${oversStr} overs (CRR: ${runRate}). Top scorer: ${facts.topScorer}.`;
+      return `Match Summary (${match.team1} vs ${match.team2}):\n• Score: ${match.battingTeam} ${match.totalRuns}/${match.wickets} in ${oversStr} overs (CRR: ${runRate})\n• At the Crease: ${match.striker} & ${match.nonStriker} | Bowler: ${match.currentBowler}\n• Top Performer: ${facts.topScorer}`;
     }
 
     return REFUSAL_MESSAGE;
+  };
+
+  const groq = getGroq();
+  if (!groq) {
+    return answerDeterministically();
   }
 
   try {
+    const model = await getActiveGroqModel(groq);
     const completion = await groq.chat.completions.create({
-      model: env.aiModel,
+      model,
       messages: [
         {
           role: 'system',
-          content: `You are "Ask the Match", an AI cricket assistant.
+          content: `You are "Ask the Match", a helpful, clear, and easy-to-understand AI cricket assistant.
 STRICT RULES:
 1. Answer ONLY using the verified JSON match facts provided below.
 2. NEVER invent, guess, or extrapolate any numbers, player names, ball speeds, weather, venue, toss, or career statistics.
 3. If the question cannot be answered directly from the provided facts, reply EXACTLY: "${REFUSAL_MESSAGE}"
-4. Keep the answer concise (1-2 sentences).
+4. Explain the answer clearly and neatly so the user easily understands both their question and the current match situation:
+   - Start with a direct, clear answer to the user's question.
+   - Add brief, helpful match context (such as current score, overs, run rate, or chase equation if relevant) using short bullet points or clean paragraphs.
+   - Keep the tone friendly, neat, and easy to read.
 
 VERIFIED MATCH FACTS:
 ${JSON.stringify(facts, null, 2)}`,
@@ -336,13 +410,13 @@ ${JSON.stringify(facts, null, 2)}`,
         { role: 'user', content: question },
       ],
       temperature: 0.1,
-      max_tokens: 120,
+      max_tokens: 350,
     });
 
-    return completion.choices[0]?.message?.content?.trim() || REFUSAL_MESSAGE;
+    return completion.choices[0]?.message?.content?.trim() || answerDeterministically();
   } catch (err) {
-    console.error('[AI] Ask the Match error:', err);
-    return `${match.battingTeam} is ${match.totalRuns}/${match.wickets} in ${oversStr} overs (CRR: ${runRate}). Top scorer: ${facts.topScorer}.`;
+    handleGroqError(err, 'Ask the Match');
+    return answerDeterministically();
   }
 }
 
@@ -425,8 +499,9 @@ export function generateInningsSummaryAsync(
             peakOver: peakOver ? { overNumber: peakOver.over + 1, runs: peakOver.runs } : null,
           };
 
+          const model = await getActiveGroqModel(groq);
           const completion = await groq.chat.completions.create({
-            model: env.aiModel,
+            model,
             messages: [
               {
                 role: 'system',

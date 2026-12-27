@@ -36,7 +36,7 @@ const userSchema = new Schema<IUser>(
     passwordHash: { type: String, required: true },
     role: { type: String, enum: ['fan', 'admin'], default: 'fan' },
     bio: { type: String, default: '', maxlength: 240, trim: true },
-    favoriteTeam: { type: String, default: 'India', maxlength: 60, trim: true },
+    favoriteTeam: { type: String, default: '', maxlength: 60, trim: true },
     favoritePlayer: { type: String, default: '', maxlength: 80, trim: true },
     favoriteFormat: {
       type: String,

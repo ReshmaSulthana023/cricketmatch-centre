@@ -12,22 +12,26 @@ import { getMatchLeaderboard } from '../services/predictionService';
 import { answerMatchQuestion, moderateChatMessage } from '../ai/aiService';
 import { broadcastMatchEvent } from '../sockets/hub';
 import { calculateRequiredRunRate, calculateRunRate, formatOvers } from '../services/cricketScoring';
-import { getMatchSchedule } from '../services/cricketApiService';
+import { findApiMatchByTeams, getApiMatchDetails, getMatchSchedule } from '../services/cricketApiService';
 
 const router = Router();
 
 // In-memory sliding-window rate limiter for chat: max 5 messages per 10 seconds per user
 const chatRateMap = new Map<string, number[]>();
 
-function checkChatRateLimit(userId: string): boolean {
+function isChatRateLimited(userId: string): boolean {
   const now = Date.now();
   const windowMs = 10_000;
   const maxMsgs = 5;
   const timestamps = (chatRateMap.get(userId) || []).filter((t) => now - t < windowMs);
-  if (timestamps.length >= maxMsgs) {
-    chatRateMap.set(userId, timestamps);
-    return false;
-  }
+  chatRateMap.set(userId, timestamps);
+  return timestamps.length >= maxMsgs;
+}
+
+function recordChatMessageTimestamp(userId: string): void {
+  const now = Date.now();
+  const windowMs = 10_000;
+  const timestamps = (chatRateMap.get(userId) || []).filter((t) => now - t < windowMs);
   timestamps.push(now);
   chatRateMap.set(userId, timestamps);
 
@@ -39,7 +43,6 @@ function checkChatRateLimit(userId: string): boolean {
       else chatRateMap.set(key, fresh);
     }
   }
-  return true;
 }
 
 // GET /api/matches (optional ?status=live|upcoming|completed)
@@ -129,11 +132,32 @@ router.post(
 // GET /api/matches/:id
 router.get('/:id', async (req: Request, res: Response): Promise<void> => {
   try {
-    const match = await Match.findById(req.params.id).lean();
+    const id = String(req.params.id);
+    if (id.startsWith('api_')) {
+      const apiMatch = await getApiMatchDetails(id);
+      if (!apiMatch) {
+        res.status(404).json({ error: 'Match not found' });
+        return;
+      }
+      res.json({ match: apiMatch });
+      return;
+    }
+
+    const match = await Match.findById(id).lean();
     if (!match) {
       res.status(404).json({ error: 'Match not found' });
       return;
     }
+
+    // If this is a seeded schedule fixture, try enriching with live CricketData.org details
+    if (id !== 'demo' && match.source === 'manual') {
+      const apiMatch = await findApiMatchByTeams(match.team1, match.team2);
+      if (apiMatch) {
+        res.json({ match: apiMatch });
+        return;
+      }
+    }
+
     res.json({
       match: {
         ...match,
@@ -371,7 +395,7 @@ router.post(
         return;
       }
 
-      if (!checkChatRateLimit(userId)) {
+      if (isChatRateLimited(userId)) {
         res.status(429).json({
           error: 'Rate limit exceeded. Maximum 5 messages per 10 seconds.',
         });
@@ -388,6 +412,8 @@ router.post(
         });
         return;
       }
+
+      recordChatMessageTimestamp(userId);
 
       const msg = await ChatMessage.create({
         matchId,

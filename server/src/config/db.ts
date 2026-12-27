@@ -7,25 +7,21 @@ export async function connectDB(uri?: string): Promise<void> {
   const targetUri = uri || env.mongodbUri;
   if (mongoose.connection.readyState === 1) return;
 
-  const isLocalDefault =
-    !uri &&
-    env.nodeEnv === 'development' &&
-    (targetUri.includes('localhost') || targetUri.includes('127.0.0.1'));
+  const canFallbackInMemory = !uri && env.nodeEnv === 'development';
 
   try {
     await mongoose.connect(targetUri, {
-      serverSelectionTimeoutMS: isLocalDefault ? 3000 : 10000,
+      serverSelectionTimeoutMS: targetUri.includes('localhost') || targetUri.includes('127.0.0.1') ? 3000 : 8000,
     });
     console.log('[DB] Connected to MongoDB');
   } catch (err) {
-    if (!isLocalDefault) {
+    if (!canFallbackInMemory) {
       throw err;
     }
 
+    const reason = err instanceof Error ? err.message : String(err);
     console.warn(
-      '[DB] Local MongoDB is not running at',
-      targetUri,
-      '— starting in-memory MongoDB for local development (data resets on restart).'
+      `[DB] Could not connect to MongoDB (${reason}) — starting in-memory MongoDB for local development (data resets on restart). Update MONGODB_URI in .env to persist to Atlas.`
     );
     const { MongoMemoryServer } = await import('mongodb-memory-server');
     memoryServer = await MongoMemoryServer.create();

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '@/services/api';
-import { Bot, Mic, MicOff, Send, Volume2 } from 'lucide-react';
+import { Bot, Mic, MicOff, Send, Volume2, VolumeX } from 'lucide-react';
 
 interface AskMatchProps {
   matchId: string;
@@ -52,6 +52,8 @@ export function AskMatch({ matchId }: AskMatchProps) {
   const [listening, setListening] = useState(false);
   const [voiceSupported, setVoiceSupported] = useState(false);
   const [ttsSupported, setTtsSupported] = useState(false);
+  const [autoSpeak, setAutoSpeak] = useState(true);
+  const [speakingIdx, setSpeakingIdx] = useState<number | null>(null);
   const [history, setHistory] = useState<Array<{ q: string; a: string }>>([]);
   const [error, setError] = useState('');
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
@@ -61,10 +63,31 @@ export function AskMatch({ matchId }: AskMatchProps) {
     setTtsSupported('speechSynthesis' in window);
     return () => {
       recognitionRef.current?.stop();
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
     };
   }, []);
 
-  const ask = async (qText: string) => {
+  const speakAnswer = (text: string, idx = 0) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = 'en-IN';
+    utter.rate = 1;
+    utter.onend = () => setSpeakingIdx(null);
+    utter.onerror = () => setSpeakingIdx(null);
+    setSpeakingIdx(idx);
+    window.speechSynthesis.speak(utter);
+  };
+
+  const stopSpeaking = () => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    setSpeakingIdx(null);
+  };
+
+  const ask = async (qText: string, fromVoice = false) => {
     const trimmed = qText.trim();
     if (!trimmed) return;
     setError('');
@@ -76,6 +99,9 @@ export function AskMatch({ matchId }: AskMatchProps) {
       });
       setHistory((prev) => [{ q: trimmed, a: res.answer }, ...prev]);
       setQuestion('');
+      if ((fromVoice || autoSpeak) && 'speechSynthesis' in window) {
+        speakAnswer(res.answer, 0);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to get answer');
     } finally {
@@ -92,21 +118,27 @@ export function AskMatch({ matchId }: AskMatchProps) {
 
     const Ctor = getSpeechRecognition();
     if (!Ctor) {
-      setError('Voice input is not supported in this browser.');
+      setError('Microphone voice input is supported in Chrome, Edge, or Safari over HTTPS/localhost.');
       return;
     }
 
     setError('');
     const recognition = new Ctor();
     recognition.lang = 'en-IN';
-    recognition.interimResults = false;
+    recognition.interimResults = true;
     recognition.maxAlternatives = 1;
 
+    let finalTranscript = '';
+
     recognition.onresult = (event) => {
-      const transcript = event.results?.[0]?.[0]?.transcript?.trim();
+      const lastIdx = event.results.length - 1;
+      const result = event.results[lastIdx] as SpeechRecognitionResultLike & { isFinal?: boolean };
+      const transcript = result?.[0]?.transcript?.trim() || '';
       if (transcript) {
         setQuestion(transcript);
-        void ask(transcript);
+        if (result.isFinal !== false) {
+          finalTranscript = transcript;
+        }
       }
     };
 
@@ -117,6 +149,9 @@ export function AskMatch({ matchId }: AskMatchProps) {
 
     recognition.onend = () => {
       setListening(false);
+      if (finalTranscript) {
+        void ask(finalTranscript, true);
+      }
     };
 
     recognitionRef.current = recognition;
@@ -124,27 +159,39 @@ export function AskMatch({ matchId }: AskMatchProps) {
     recognition.start();
   };
 
-  const speakAnswer = (text: string) => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = 'en-IN';
-    window.speechSynthesis.speak(utter);
-  };
-
   return (
     <section
       aria-label="Ask the Match AI Assistant"
       className="rounded-2xl border border-slate-800 bg-navy-900 p-5 shadow-lg"
     >
-      <div className="mb-3 flex items-center justify-between">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Bot className="h-4 w-4 text-cricket-400" aria-hidden="true" />
           <h2 className="text-base font-bold text-white">ASK THE MATCH</h2>
         </div>
-        <span className="text-[11px] text-slate-400">
-          {voiceSupported ? 'Grounded AI • Voice ready' : 'Grounded AI'}
-        </span>
+        <div className="flex items-center gap-2">
+          {ttsSupported && (
+            <button
+              type="button"
+              onClick={() => {
+                if (autoSpeak) stopSpeaking();
+                setAutoSpeak((v) => !v);
+              }}
+              aria-pressed={autoSpeak}
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
+                autoSpeak
+                  ? 'border-cricket-500/40 bg-cricket-500/15 text-cricket-300'
+                  : 'border-slate-700 bg-slate-800 text-slate-400'
+              }`}
+            >
+              {autoSpeak ? <Volume2 className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}
+              {autoSpeak ? 'Voice Reply ON' : 'Voice Reply OFF'}
+            </button>
+          )}
+          <span className="text-[11px] text-slate-400">
+            {voiceSupported ? 'Grounded AI • Mic ready' : 'Grounded AI'}
+          </span>
+        </div>
       </div>
 
       <div className="mb-3 flex flex-wrap gap-1.5" role="group" aria-label="Suggested questions">
@@ -177,23 +224,28 @@ export function AskMatch({ matchId }: AskMatchProps) {
           disabled={loading}
           className="flex-1 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-cricket-500 focus:outline-none"
         />
-        {voiceSupported && (
-          <button
-            type="button"
-            onClick={toggleVoice}
-            disabled={loading}
-            aria-label={listening ? 'Stop voice input' : 'Ask by voice'}
-            aria-pressed={listening}
-            title={listening ? 'Stop listening' : 'Ask with your voice'}
-            className={`flex items-center justify-center rounded-xl border px-3 py-2 transition disabled:opacity-50 ${
-              listening
-                ? 'border-rose-500 bg-rose-500/20 text-rose-300 animate-pulse'
-                : 'border-slate-700 bg-slate-800 text-slate-200 hover:border-cricket-500/60 hover:text-white'
-            }`}
-          >
-            {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={toggleVoice}
+          disabled={loading}
+          aria-label={listening ? 'Stop microphone' : 'Speak your question'}
+          aria-pressed={listening}
+          title={
+            voiceSupported
+              ? listening
+                ? 'Stop listening'
+                : 'Tap microphone and speak your question'
+              : 'Microphone input requires Chrome/Edge/Safari'
+          }
+          className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition disabled:opacity-50 ${
+            listening
+              ? 'border-rose-500 bg-rose-500/20 text-rose-300 animate-pulse'
+              : 'border-slate-700 bg-slate-800 text-slate-200 hover:border-cricket-500/60 hover:text-white'
+          }`}
+        >
+          {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+          <span className="hidden sm:inline">{listening ? 'Stop' : 'Speak'}</span>
+        </button>
         <button
           type="submit"
           disabled={loading || !question.trim()}
@@ -217,20 +269,31 @@ export function AskMatch({ matchId }: AskMatchProps) {
       )}
 
       {history.length > 0 && (
-        <div className="mt-3 max-h-56 space-y-2 overflow-y-auto pr-1" aria-live="polite">
+        <div className="mt-4 max-h-96 space-y-3 overflow-y-auto pr-1" aria-live="polite">
           {history.map((item, idx) => (
-            <div key={idx} className="rounded-xl bg-slate-950/70 p-3 text-xs">
-              <div className="font-semibold text-slate-300">Q: {item.q}</div>
-              <div className="mt-1 flex items-start justify-between gap-2 text-cricket-300">
-                <span>{item.a}</span>
+            <div key={idx} className="rounded-xl border border-slate-800/80 bg-slate-950/80 p-4 text-xs sm:text-sm">
+              <div className="font-semibold text-slate-200">Q: {item.q}</div>
+              <div className="mt-2 flex items-start justify-between gap-3">
+                <p className="whitespace-pre-line leading-relaxed text-cricket-300">{item.a}</p>
                 {ttsSupported && (
                   <button
                     type="button"
-                    onClick={() => speakAnswer(item.a)}
-                    aria-label="Read answer aloud"
-                    className="shrink-0 rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+                    onClick={() =>
+                      speakingIdx === idx ? stopSpeaking() : speakAnswer(item.a, idx)
+                    }
+                    aria-label={speakingIdx === idx ? 'Stop reading aloud' : 'Read answer aloud'}
+                    title={speakingIdx === idx ? 'Stop speaking' : 'Speak answer'}
+                    className={`shrink-0 rounded-lg border p-1.5 transition ${
+                      speakingIdx === idx
+                        ? 'border-cricket-500/50 bg-cricket-500/15 text-cricket-300'
+                        : 'border-slate-800 text-slate-400 hover:bg-slate-800 hover:text-white'
+                    }`}
                   >
-                    <Volume2 className="h-3.5 w-3.5" />
+                    {speakingIdx === idx ? (
+                      <VolumeX className="h-4 w-4" />
+                    ) : (
+                      <Volume2 className="h-4 w-4" />
+                    )}
                   </button>
                 )}
               </div>

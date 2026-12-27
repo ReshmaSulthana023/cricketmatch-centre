@@ -204,16 +204,16 @@ export default function HomePage() {
                 ) : (
                   <>
                     <Link
-                      href="/signup"
+                      href="/login"
                       className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-navy-900 px-5 py-3 text-sm font-semibold text-white transition hover:border-slate-600 hover:bg-slate-800"
                     >
-                      Create Free Account
+                      Sign In
                     </Link>
                     <Link
-                      href="/login"
-                      className="rounded-xl px-4 py-3 text-sm font-semibold text-slate-300 hover:text-white"
+                      href="/signup"
+                      className="inline-flex items-center gap-2 rounded-xl border border-cricket-500/40 bg-cricket-500/15 px-5 py-3 text-sm font-semibold text-cricket-300 transition hover:bg-cricket-500/25"
                     >
-                      Sign In
+                      Sign Up
                     </Link>
                   </>
                 )}
