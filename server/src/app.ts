@@ -28,7 +28,8 @@ export function createApp() {
           !origin ||
           env.clientUrl === '*' ||
           allowedOrigins.has(origin) ||
-          /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)
+          /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin) ||
+          /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin)
         ) {
           callback(null, true);
         } else {
@@ -109,12 +110,42 @@ export function createApp() {
       }
     }
 
+    let sportmonksStatus: {
+      configured: boolean;
+      working: boolean;
+      fixturesCount?: number;
+      error?: string;
+    } = {
+      configured: Boolean(env.sportmonksApiToken && env.sportmonksApiToken.trim().length > 10),
+      working: false,
+    };
+
+    if (sportmonksStatus.configured) {
+      try {
+        const smBase = env.sportmonksApiUrl.replace(/\/+$/, '');
+        const smRes = await fetch(
+          `${smBase}/livescores?api_token=${encodeURIComponent(env.sportmonksApiToken.trim())}`,
+          { signal: AbortSignal.timeout(8000) }
+        );
+        const smJson = (await smRes.json()) as { data?: unknown[]; message?: string };
+        if (smRes.ok && Array.isArray(smJson.data)) {
+          sportmonksStatus.working = true;
+          sportmonksStatus.fixturesCount = smJson.data.length;
+        } else {
+          sportmonksStatus.error = smJson.message || `HTTP ${smRes.status}`;
+        }
+      } catch (err) {
+        sportmonksStatus.error = err instanceof Error ? err.message : 'Sportmonks API check failed';
+      }
+    }
+
     res.json({
       status: 'ok',
       timestamp: new Date().toISOString(),
       mongodb: mongodbStatus,
       groq: groqStatus,
       cricketApi: cricketApiStatus,
+      sportmonks: sportmonksStatus,
       smtp: { configured: isSmtpConfigured() },
     });
   });

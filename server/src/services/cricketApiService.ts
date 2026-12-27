@@ -771,14 +771,310 @@ export async function getApiMatchDetails(matchId: string): Promise<MatchDetailPa
   }
 }
 
+interface SportmonksTeam {
+  id?: number;
+  name?: string;
+}
+
+interface SportmonksRun {
+  inning?: number;
+  score?: number;
+  wickets?: number;
+  overs?: number;
+  team_id?: number;
+}
+
+interface SportmonksBattingRow {
+  scoreboard?: string;
+  score?: number;
+  ball?: number;
+  four_x?: number;
+  six_x?: number;
+  rate?: number;
+  active?: boolean;
+  batsman?: { fullname?: string };
+  result?: { name?: string };
+}
+
+interface SportmonksBowlingRow {
+  scoreboard?: string;
+  overs?: number;
+  medians?: number;
+  runs?: number;
+  wickets?: number;
+  rate?: number;
+  bowler?: { fullname?: string };
+}
+
+interface SportmonksFixture {
+  id: number;
+  type?: string;
+  status?: string;
+  note?: string;
+  live?: boolean;
+  starting_at?: string;
+  localteam_id?: number;
+  visitorteam_id?: number;
+  winner_team_id?: number | null;
+  toss_won_team_id?: number | null;
+  elected?: string | null;
+  localteam?: SportmonksTeam;
+  visitorteam?: SportmonksTeam;
+  league?: { name?: string };
+  venue?: { name?: string; city?: string };
+  runs?: SportmonksRun[];
+  batting?: SportmonksBattingRow[];
+  bowling?: SportmonksBowlingRow[];
+}
+
+function isSportmonksConfigured(): boolean {
+  return Boolean(env.sportmonksApiToken && env.sportmonksApiToken.trim().length > 10);
+}
+
+function mapSportmonksStatus(f: SportmonksFixture): 'live' | 'upcoming' | 'completed' {
+  const s = (f.status || '').toLowerCase();
+  if (f.live || s.includes('inning') || s === 'live' || s.includes('break') || s.includes('stumps')) {
+    return 'live';
+  }
+  if (s === 'finished' || s === 'aban.' || s === 'abandoned' || s === 'no result' || f.winner_team_id) {
+    return 'completed';
+  }
+  return 'upcoming';
+}
+
+function mapSportmonksFixture(f: SportmonksFixture): ScheduleMatchItem {
+  const team1 = f.localteam?.name || 'Team 1';
+  const team2 = f.visitorteam?.name || 'Team 2';
+  const status = mapSportmonksStatus(f);
+
+  const scores: ScoreInnings[] = (f.runs || []).map((r) => {
+    const teamName =
+      r.team_id === f.localteam_id
+        ? team1
+        : r.team_id === f.visitorteam_id
+        ? team2
+        : `Inning ${r.inning || ''}`;
+    return {
+      inning: `${teamName} (Inn ${r.inning || 1})`,
+      runs: Number(r.score || 0),
+      wickets: Number(r.wickets || 0),
+      overs: Number(r.overs || 0),
+    };
+  });
+
+  const venueParts = [f.venue?.name, f.venue?.city].filter(Boolean);
+  return {
+    id: `sm_${f.id}`,
+    team1,
+    team2,
+    status,
+    source: 'api',
+    isDemo: false,
+    seriesName: f.league?.name || 'Cricket Series',
+    matchFormat: normalizeFormat(f.type),
+    venue: venueParts.length > 0 ? venueParts.join(', ') : 'Venue TBC',
+    scheduledStart: f.starting_at || null,
+    statusText: f.note || f.status || (status === 'upcoming' ? 'Scheduled' : status),
+    scores,
+  };
+}
+
+let sportmonksCache: {
+  timestamp: number;
+  live: ScheduleMatchItem[];
+  upcoming: ScheduleMatchItem[];
+  completed: ScheduleMatchItem[];
+  error?: string;
+} | null = null;
+
+async function fetchFromSportmonks(): Promise<{
+  live: ScheduleMatchItem[];
+  upcoming: ScheduleMatchItem[];
+  completed: ScheduleMatchItem[];
+  error?: string;
+}> {
+  if (sportmonksCache && Date.now() - sportmonksCache.timestamp < CACHE_TTL_MS) {
+    return sportmonksCache;
+  }
+
+  const baseUrl = env.sportmonksApiUrl.replace(/\/+$/, '');
+  const token = encodeURIComponent(env.sportmonksApiToken.trim());
+  const includes = 'localteam,visitorteam,runs,league,venue';
+
+  try {
+    const [liveRes, fixRes] = await Promise.all([
+      fetch(`${baseUrl}/livescores?api_token=${token}&include=${includes}`, {
+        signal: AbortSignal.timeout(8000),
+      }),
+      fetch(`${baseUrl}/fixtures?api_token=${token}&include=${includes}&sort=-starting_at`, {
+        signal: AbortSignal.timeout(8000),
+      }),
+    ]);
+
+    const liveJson = (await liveRes.json()) as { data?: SportmonksFixture[]; message?: string };
+    const fixJson = (await fixRes.json()) as { data?: SportmonksFixture[]; message?: string };
+
+    if (!liveRes.ok && !fixRes.ok) {
+      const reason = liveJson.message || fixJson.message || `Sportmonks HTTP ${liveRes.status}`;
+      sportmonksCache = { timestamp: Date.now(), live: [], upcoming: [], completed: [], error: reason };
+      return sportmonksCache;
+    }
+
+    const byId = new Map<string, ScheduleMatchItem>();
+    for (const raw of [...(liveJson.data || []), ...(fixJson.data || [])]) {
+      if (!raw.id) continue;
+      const mapped = mapSportmonksFixture(raw);
+      if (!byId.has(mapped.id) || mapped.scores.length > (byId.get(mapped.id)?.scores.length || 0)) {
+        byId.set(mapped.id, mapped);
+      }
+    }
+
+    const all = Array.from(byId.values());
+    const live = all.filter((m) => m.status === 'live');
+    const upcoming = all
+      .filter((m) => m.status === 'upcoming')
+      .sort((a, b) => {
+        const ta = a.scheduledStart ? new Date(a.scheduledStart).getTime() : Number.MAX_SAFE_INTEGER;
+        const tb = b.scheduledStart ? new Date(b.scheduledStart).getTime() : Number.MAX_SAFE_INTEGER;
+        return ta - tb;
+      });
+    const completed = all
+      .filter((m) => m.status === 'completed')
+      .sort((a, b) => {
+        const ta = a.scheduledStart ? new Date(a.scheduledStart).getTime() : 0;
+        const tb = b.scheduledStart ? new Date(b.scheduledStart).getTime() : 0;
+        return tb - ta;
+      })
+      .slice(0, 25);
+
+    sportmonksCache = { timestamp: Date.now(), live, upcoming, completed };
+    return sportmonksCache;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unable to reach Sportmonks API';
+    console.warn('[Sportmonks] Fetch error:', message);
+    sportmonksCache = { timestamp: Date.now(), live: [], upcoming: [], completed: [], error: message };
+    return sportmonksCache;
+  }
+}
+
+export async function getSportmonksMatchDetails(matchId: string): Promise<MatchDetailPayload | null> {
+  if (!isSportmonksConfigured()) return null;
+  const cached = detailCache.get(matchId);
+  if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+    return cached.data;
+  }
+
+  const rawId = matchId.replace(/^sm_/, '');
+  const baseUrl = env.sportmonksApiUrl.replace(/\/+$/, '');
+  const token = encodeURIComponent(env.sportmonksApiToken.trim());
+  const includes = 'localteam,visitorteam,runs,batting.batsman,batting.result,bowling.bowler,venue,league';
+
+  try {
+    const res = await fetch(
+      `${baseUrl}/fixtures/${encodeURIComponent(rawId)}?api_token=${token}&include=${includes}`,
+      { signal: AbortSignal.timeout(8000) }
+    );
+    const json = (await res.json()) as { data?: SportmonksFixture; message?: string };
+    const f = json.data;
+    if (!f) return null;
+
+    const mapped = mapSportmonksFixture(f);
+    const boards = Array.from(
+      new Set([
+        ...(f.batting || []).map((b) => b.scoreboard || 'S1'),
+        ...(f.bowling || []).map((bw) => bw.scoreboard || 'S1'),
+      ])
+    );
+
+    const scorecard: ApiInningsScorecard[] = boards.map((sb, idx) => {
+      const batRows = (f.batting || []).filter((b) => (b.scoreboard || 'S1') === sb);
+      const bowlRows = (f.bowling || []).filter((bw) => (bw.scoreboard || 'S1') === sb);
+      const scoreMatch = mapped.scores[idx];
+      return {
+        inning: scoreMatch?.inning || `Innings ${idx + 1}`,
+        batting: batRows.map((b) => ({
+          batsman: b.batsman?.fullname || 'Batter',
+          dismissal: b.active ? 'not out' : b.result?.name || 'out',
+          runs: Number(b.score || 0),
+          balls: Number(b.ball || 0),
+          fours: Number(b.four_x || 0),
+          sixes: Number(b.six_x || 0),
+          strikeRate: Number(b.rate || 0),
+        })),
+        bowling: bowlRows.map((bw) => ({
+          bowler: bw.bowler?.fullname || 'Bowler',
+          overs: Number(bw.overs || 0),
+          maidens: Number(bw.medians || 0),
+          runs: Number(bw.runs || 0),
+          wickets: Number(bw.wickets || 0),
+          economy: Number(bw.rate || 0),
+        })),
+        totals: scoreMatch
+          ? `${scoreMatch.runs}/${scoreMatch.wickets} (${scoreMatch.overs} ov)`
+          : undefined,
+      };
+    });
+
+    const tossWinner =
+      f.toss_won_team_id === f.localteam_id
+        ? mapped.team1
+        : f.toss_won_team_id === f.visitorteam_id
+        ? mapped.team2
+        : undefined;
+    const matchWinner =
+      f.winner_team_id === f.localteam_id
+        ? mapped.team1
+        : f.winner_team_id === f.visitorteam_id
+        ? mapped.team2
+        : undefined;
+
+    const payload: MatchDetailPayload = {
+      _id: mapped.id,
+      team1: mapped.team1,
+      team2: mapped.team2,
+      status: mapped.status,
+      source: 'api',
+      seriesName: mapped.seriesName,
+      matchFormat: mapped.matchFormat,
+      venue: mapped.venue,
+      scheduledStart: mapped.scheduledStart,
+      statusText: mapped.statusText,
+      tossWinner,
+      tossChoice: f.elected || undefined,
+      matchWinner,
+      scores: mapped.scores,
+      scorecard,
+    };
+
+    detailCache.set(matchId, { timestamp: Date.now(), data: payload });
+    return payload;
+  } catch (err) {
+    console.warn('[Sportmonks] Detail error:', err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
 export async function findApiMatchByTeams(
   team1: string,
   team2: string
 ): Promise<MatchDetailPayload | null> {
-  if (!isApiConfigured()) return null;
-  const data = await fetchFromCricketApi();
   const t1 = team1.toLowerCase();
   const t2 = team2.toLowerCase();
+
+  if (isSportmonksConfigured()) {
+    const smData = await fetchFromSportmonks();
+    const smFound = [...smData.live, ...smData.upcoming, ...smData.completed].find((m) => {
+      const m1 = m.team1.toLowerCase();
+      const m2 = m.team2.toLowerCase();
+      return (m1.includes(t1) && m2.includes(t2)) || (m1.includes(t2) && m2.includes(t1));
+    });
+    if (smFound) {
+      return getSportmonksMatchDetails(smFound.id);
+    }
+  }
+
+  if (!isApiConfigured()) return null;
+  const data = await fetchFromCricketApi();
   const found = [...data.live, ...data.upcoming, ...data.completed].find((m) => {
     const m1 = m.team1.toLowerCase();
     const m2 = m.team2.toLowerCase();
@@ -791,6 +1087,7 @@ export async function findApiMatchByTeams(
 export async function getMatchSchedule(forceRefresh = false): Promise<MatchScheduleResponse> {
   if (forceRefresh) {
     apiCache = null;
+    sportmonksCache = null;
   }
 
   const dbMatches = await Match.find().lean();
@@ -807,6 +1104,48 @@ export async function getMatchSchedule(forceRefresh = false): Promise<MatchSched
   const dbCompleted = dbMapped.filter((m) => !m.isDemo && m.status === 'completed');
   // ONLY real/non-demo live matches go into `live`!
   const dbLiveReal = dbMapped.filter((m) => !m.isDemo && m.status === 'live');
+
+  if (isSportmonksConfigured()) {
+    const smData = await fetchFromSportmonks();
+    const hasSmData =
+      smData.live.length > 0 || smData.upcoming.length > 0 || smData.completed.length > 0;
+    if (hasSmData) {
+      const seenKeys = new Set(
+        [...smData.live, ...smData.upcoming].map((m) => {
+          const day = m.scheduledStart ? getIstDateKey(new Date(m.scheduledStart)) : '';
+          return `${m.team1.toLowerCase()}|${m.team2.toLowerCase()}|${day}`;
+        })
+      );
+      const extraDbLive = dbLiveReal.filter((m) => {
+        const day = m.scheduledStart ? getIstDateKey(new Date(m.scheduledStart)) : '';
+        return !seenKeys.has(`${m.team1.toLowerCase()}|${m.team2.toLowerCase()}|${day}`);
+      });
+      const extraDbUpcoming = dbUpcoming.filter((m) => {
+        const day = m.scheduledStart ? getIstDateKey(new Date(m.scheduledStart)) : '';
+        return !seenKeys.has(`${m.team1.toLowerCase()}|${m.team2.toLowerCase()}|${day}`);
+      });
+      const combinedLive = [...smData.live, ...extraDbLive];
+      const combinedUpcoming = [...extraDbUpcoming, ...smData.upcoming].sort((a, b) => {
+        const ta = a.scheduledStart ? new Date(a.scheduledStart).getTime() : Number.MAX_SAFE_INTEGER;
+        const tb = b.scheduledStart ? new Date(b.scheduledStart).getTime() : Number.MAX_SAFE_INTEGER;
+        return ta - tb;
+      });
+      const { today, tomorrow } = splitTodayTomorrow([...combinedLive, ...combinedUpcoming]);
+
+      return {
+        live: combinedLive,
+        today,
+        tomorrow,
+        upcoming: combinedUpcoming,
+        completed: smData.completed.length > 0 ? smData.completed : dbCompleted,
+        demoMatch,
+        dataSource: 'cricketdata-api',
+        apiConfigured: true,
+        apiError: smData.error,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+  }
 
   if (isApiConfigured()) {
     const apiData = await fetchFromCricketApi();

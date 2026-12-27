@@ -12,7 +12,12 @@ import { getMatchLeaderboard } from '../services/predictionService';
 import { answerMatchQuestion, moderateChatMessage } from '../ai/aiService';
 import { broadcastMatchEvent } from '../sockets/hub';
 import { calculateRequiredRunRate, calculateRunRate, formatOvers } from '../services/cricketScoring';
-import { findApiMatchByTeams, getApiMatchDetails, getMatchSchedule } from '../services/cricketApiService';
+import {
+  findApiMatchByTeams,
+  getApiMatchDetails,
+  getMatchSchedule,
+  getSportmonksMatchDetails,
+} from '../services/cricketApiService';
 
 const router = Router();
 
@@ -133,6 +138,15 @@ router.post(
 router.get('/:id', async (req: Request, res: Response): Promise<void> => {
   try {
     const id = String(req.params.id);
+    if (id.startsWith('sm_')) {
+      const smMatch = await getSportmonksMatchDetails(id);
+      if (!smMatch) {
+        res.status(404).json({ error: 'Match not found' });
+        return;
+      }
+      res.json({ match: smMatch });
+      return;
+    }
     if (id.startsWith('api_')) {
       const apiMatch = await getApiMatchDetails(id);
       if (!apiMatch) {

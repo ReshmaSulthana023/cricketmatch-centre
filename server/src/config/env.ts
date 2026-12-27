@@ -19,6 +19,8 @@ export const env = {
   disableSimulator: process.env.DISABLE_SIMULATOR === 'true',
   cricketApiKey: process.env.CRICKET_API_KEY || '',
   cricketApiUrl: process.env.CRICKET_API_URL || 'https://api.cricapi.com/v1',
+  sportmonksApiToken: process.env.SPORTMONKS_API_TOKEN || '',
+  sportmonksApiUrl: process.env.SPORTMONKS_API_URL || 'https://cricket.sportmonks.com/api/v2.0',
   smtpHost: process.env.SMTP_HOST || '',
   smtpPort: parseInt(process.env.SMTP_PORT || '587', 10),
   smtpSecure: process.env.SMTP_SECURE === 'true',
