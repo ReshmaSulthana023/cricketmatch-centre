@@ -14,20 +14,27 @@ export function createApp() {
 
   app.use(helmet());
 
-  const corsOrigin =
-    env.clientUrl === '*'
-      ? true
-      : Array.from(
-          new Set([
-            ...env.clientUrl.split(',').map((s) => s.trim()).filter(Boolean),
-            'http://localhost:3000',
-            'http://localhost:3001',
-          ])
-        );
+  const allowedOrigins = new Set(
+    env.clientUrl
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+  );
 
   app.use(
     cors({
-      origin: corsOrigin,
+      origin: (origin, callback) => {
+        if (
+          !origin ||
+          env.clientUrl === '*' ||
+          allowedOrigins.has(origin) ||
+          /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)
+        ) {
+          callback(null, true);
+        } else {
+          callback(new Error('Not allowed by CORS'));
+        }
+      },
       credentials: true,
     })
   );
