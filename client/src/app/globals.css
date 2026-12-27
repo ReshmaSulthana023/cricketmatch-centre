@@ -1,0 +1,22 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-navy: #060b14;
+  --surface-card: #0e172a;
+  --cricket-green: #10b981;
+}
+
+html,
+body {
+  background-color: var(--bg-navy);
+  color: #f1f5f9;
+  overflow-x: hidden;
+  font-family: Inter, system-ui, -apple-system, sans-serif;
+}
+
+*:focus-visible {
+  outline: 2px solid #34d399;
+  outline-offset: 2px;
+}
