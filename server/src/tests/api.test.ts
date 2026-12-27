@@ -307,4 +307,37 @@ describe('API & WebSocket Integration', () => {
     expect(Array.isArray(res.body.balls)).toBe(true);
     expect(res.body.balls.every((b: { seq: number }) => b.seq > 1)).toBe(true);
   });
+
+  it('supports Email OTP request, wrong-code rejection, and verification sign-in', async () => {
+    const reqRes = await request(baseUrl)
+      .post('/api/auth/otp/request')
+      .send({ email: 'otpfan@test.com' });
+    expect(reqRes.status).toBe(200);
+    expect(reqRes.body.devOtp).toMatch(/^\d{6}$/);
+
+    // Wrong OTP rejected
+    const bad = await request(baseUrl)
+      .post('/api/auth/otp/verify')
+      .send({ email: 'otpfan@test.com', otp: '000000' });
+    expect(bad.status).toBe(401);
+
+    // Valid OTP signs in and creates fan account
+    const ok = await request(baseUrl)
+      .post('/api/auth/otp/verify')
+      .send({ email: 'otpfan@test.com', otp: reqRes.body.devOtp, name: 'OTP Fan' });
+    expect(ok.status).toBe(200);
+    expect(ok.body.token).toBeTruthy();
+    expect(ok.body.user.role).toBe('fan');
+    expect(ok.body.isNewUser).toBe(true);
+  });
+
+  it('separates demoMatch from real live matches in /api/matches/schedule', async () => {
+    const res = await request(baseUrl).get('/api/matches/schedule');
+    expect(res.status).toBe(200);
+    expect(Array.isArray(res.body.live)).toBe(true);
+    expect(Array.isArray(res.body.today)).toBe(true);
+    expect(Array.isArray(res.body.tomorrow)).toBe(true);
+    expect(res.body.live.some((m: { id: string }) => m.id === 'demo')).toBe(false);
+    expect(res.body.demoMatch?.id).toBe('demo');
+  });
 });

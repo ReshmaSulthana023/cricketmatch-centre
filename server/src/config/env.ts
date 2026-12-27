@@ -19,4 +19,10 @@ export const env = {
   disableSimulator: process.env.DISABLE_SIMULATOR === 'true',
   cricketApiKey: process.env.CRICKET_API_KEY || '',
   cricketApiUrl: process.env.CRICKET_API_URL || 'https://api.cricapi.com/v1',
+  smtpHost: process.env.SMTP_HOST || '',
+  smtpPort: parseInt(process.env.SMTP_PORT || '587', 10),
+  smtpSecure: process.env.SMTP_SECURE === 'true',
+  smtpUser: process.env.SMTP_USER || '',
+  smtpPass: process.env.SMTP_PASS || '',
+  smtpFrom: process.env.SMTP_FROM || 'Krikbuzz Live <no-reply@krikbuzz.live>',
 };

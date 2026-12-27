@@ -9,12 +9,23 @@ interface SignupOptions {
   favoritePlayer?: string;
 }
 
+export interface OtpRequestResponse {
+  message: string;
+  expiresInSeconds: number;
+  cooldownSeconds: number;
+  sentViaSmtp: boolean;
+  isExistingUser: boolean;
+  devOtp?: string;
+}
+
 interface AuthContextValue {
   user: User | null;
   stats: UserStats | null;
   token: string | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
+  requestEmailOtp: (email: string) => Promise<OtpRequestResponse>;
+  verifyEmailOtp: (email: string, otp: string, name?: string) => Promise<{ isNewUser: boolean }>;
   signup: (name: string, email: string, password: string, options?: SignupOptions) => Promise<void>;
   refreshProfile: () => Promise<void>;
   updateProfile: (input: ProfileUpdateInput) => Promise<User>;
@@ -81,6 +92,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await refreshProfile();
   };
 
+  const requestEmailOtp = async (email: string): Promise<OtpRequestResponse> => {
+    return apiFetch<OtpRequestResponse>('/api/auth/otp/request', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+  };
+
+  const verifyEmailOtp = async (
+    email: string,
+    otp: string,
+    name?: string
+  ): Promise<{ isNewUser: boolean }> => {
+    const data = await apiFetch<{ token: string; user: User; isNewUser: boolean }>(
+      '/api/auth/otp/verify',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          email,
+          otp,
+          ...(name && name.trim().length >= 2 ? { name: name.trim() } : {}),
+        }),
+      }
+    );
+    persistSession(data.token, data.user);
+    await refreshProfile();
+    return { isNewUser: data.isNewUser };
+  };
+
   const signup = async (
     name: string,
     email: string,
@@ -124,7 +163,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, stats, token, loading, login, signup, refreshProfile, updateProfile, logout }}
+      value={{
+        user,
+        stats,
+        token,
+        loading,
+        login,
+        requestEmailOtp,
+        verifyEmailOtp,
+        signup,
+        refreshProfile,
+        updateProfile,
+        logout,
+      }}
     >
       {children}
     </AuthContext.Provider>

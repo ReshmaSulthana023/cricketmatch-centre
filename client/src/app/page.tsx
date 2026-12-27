@@ -1,15 +1,20 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { AppHeader } from '@/components/AppHeader';
 import { AppFooter } from '@/components/AppFooter';
 import { useAuth } from '@/context/AuthContext';
 import { useMatch } from '@/context/MatchContext';
+import { apiFetch } from '@/services/api';
+import { MatchScheduleResponse } from '@/types/match';
 import {
   ArrowRight,
   Bot,
   Calendar,
+  Clock,
   Heart,
+  MapPin,
   Medal,
   MessageSquare,
   Radio,
@@ -26,7 +31,7 @@ const FEATURES = [
     href: '/matches',
     title: 'Matches & Schedule',
     description:
-      'Browse real live matches, upcoming scheduled fixtures with countdowns & venues, and completed results.',
+      'View real live matches, today\'s and tomorrow\'s scheduled fixtures with IST times, venues, and recent results.',
     cta: 'View Schedule',
     icon: Calendar,
     accent: 'from-blue-500/20 to-indigo-500/10 border-blue-500/30',
@@ -37,7 +42,7 @@ const FEATURES = [
     title: 'Live Match Centre',
     description:
       'Real-time scoreboard, full batting & bowling scorecard, recent deliveries, and live AI ball-by-ball commentary.',
-    cta: 'Watch Live',
+    cta: 'Open Live Centre',
     icon: Radio,
     accent: 'from-emerald-500/20 to-teal-500/10 border-emerald-500/30',
     iconColor: 'text-emerald-400 bg-emerald-500/15',
@@ -94,9 +99,36 @@ const FEATURES = [
   },
 ];
 
+function formatIst(iso: string | null): string {
+  if (!iso) return 'Time TBC';
+  return (
+    new Date(iso).toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    }) + ' IST'
+  );
+}
+
 export default function HomePage() {
   const { user } = useAuth();
-  const { match, connected, offline, loading } = useMatch();
+  const { offline } = useMatch();
+  const [schedule, setSchedule] = useState<MatchScheduleResponse | null>(null);
+  const [schedLoading, setSchedLoading] = useState(true);
+
+  useEffect(() => {
+    apiFetch<MatchScheduleResponse>('/api/matches/schedule')
+      .then(setSchedule)
+      .catch(() => {})
+      .finally(() => setSchedLoading(false));
+  }, []);
+
+  const realLive = schedule?.live[0] || null;
+  const todayList = schedule?.today || [];
+  const tomorrowList = schedule?.tomorrow || [];
 
   return (
     <div className="min-h-screen bg-navy-950 text-slate-100">
@@ -119,10 +151,10 @@ export default function HomePage() {
             <div className="space-y-5 lg:col-span-7">
               <div className="inline-flex items-center gap-2 rounded-full border border-cricket-500/30 bg-cricket-500/10 px-3 py-1 text-xs font-semibold text-cricket-300">
                 <Radio
-                  className={`h-3.5 w-3.5 ${connected ? 'animate-pulse text-cricket-400' : 'text-amber-400'}`}
+                  className={`h-3.5 w-3.5 ${realLive ? 'animate-pulse text-cricket-400' : 'text-sky-400'}`}
                   aria-hidden="true"
                 />
-                {connected ? 'LIVE BALL-BY-BALL FEED ACTIVE' : 'REAL-TIME MATCH CENTRE'}
+                {realLive ? 'REAL LIVE MATCH IN PROGRESS' : 'LIVE & SCHEDULED CRICKET CENTRE'}
               </div>
 
               <h1 className="text-3xl font-extrabold leading-tight tracking-tight text-white sm:text-5xl">
@@ -132,8 +164,8 @@ export default function HomePage() {
 
               <p className="max-w-xl text-sm leading-relaxed text-slate-300 sm:text-base">
                 {user
-                  ? `Welcome back, ${user.name}! Pick a feature below to jump into live commentary, over predictions, fan chat, or your cricket profile.`
-                  : 'Follow live cricket with sub-second WebSocket updates, missed-ball catch-up, over predictions, AI-moderated chat, and grounded match Q&A.'}
+                  ? `Welcome back, ${user.name}! Check today's & tomorrow's schedule, make over predictions, or manage your cricket profile.`
+                  : 'Follow real live cricket scores, today and tomorrow schedules, over predictions, AI-moderated fan chat, and grounded match Q&A.'}
               </p>
 
               {user && (user.favoriteTeam || user.favoritePlayer) && (
@@ -155,11 +187,11 @@ export default function HomePage() {
 
               <div className="flex flex-wrap items-center gap-3 pt-1">
                 <Link
-                  href="/live"
+                  href="/matches"
                   className="inline-flex items-center gap-2 rounded-xl bg-cricket-500 px-5 py-3 text-sm font-bold text-navy-950 shadow-lg shadow-cricket-500/20 transition hover:bg-cricket-400"
                 >
-                  <Radio className="h-4 w-4" aria-hidden="true" />
-                  Watch Live Match
+                  <Calendar className="h-4 w-4" aria-hidden="true" />
+                  View Matches &amp; Schedule
                 </Link>
                 {user ? (
                   <Link
@@ -188,100 +220,198 @@ export default function HomePage() {
               </div>
             </div>
 
-            {/* Live Match Snapshot Card */}
+            {/* Right Card: Shows REAL live match if one is on, otherwise Today's / Tomorrow's status */}
             <div className="lg:col-span-5">
               <div className="rounded-2xl border border-slate-700/70 bg-navy-950/80 p-5 shadow-xl backdrop-blur">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold uppercase tracking-wider text-slate-400">
-                    Featured Live Match
-                  </span>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-cricket-500/15 px-2.5 py-0.5 font-bold text-cricket-400">
-                    <span className="h-1.5 w-1.5 rounded-full bg-cricket-400 animate-pulse" />
-                    LIVE
-                  </span>
-                </div>
-
-                {loading && !match ? (
-                  <div className="mt-4 h-36 animate-pulse rounded-xl bg-navy-900" />
-                ) : match ? (
+                {schedLoading ? (
+                  <div className="h-44 animate-pulse rounded-xl bg-navy-900" />
+                ) : realLive ? (
                   <>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold uppercase tracking-wider text-slate-400">
+                        Live Match Now
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-cricket-500/15 px-2.5 py-0.5 font-bold text-cricket-400">
+                        <span className="h-1.5 w-1.5 rounded-full bg-cricket-400 animate-pulse" />
+                        LIVE
+                      </span>
+                    </div>
                     <div className="mt-3 text-lg font-bold text-white">
-                      {match.team1} vs {match.team2}
+                      {realLive.team1} vs {realLive.team2}
                     </div>
-                    <div className="mt-1 text-xs text-slate-400">
-                      Innings {match.currentInnings} • {match.battingTeam} Batting
-                    </div>
-
-                    <div className="mt-4 flex items-baseline gap-3">
-                      <span className="text-4xl font-extrabold text-white">
-                        {match.totalRuns}/{match.wickets}
-                      </span>
-                      <span className="text-base text-slate-400">({match.overs} ov)</span>
-                      <span className="ml-auto rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-semibold text-cricket-300">
-                        CRR {match.runRate.toFixed(2)}
-                      </span>
-                    </div>
-
-                    <div className="mt-4 grid grid-cols-2 gap-2 rounded-xl bg-navy-900/90 p-3 text-xs">
-                      <div className="truncate">
-                        <span className="text-slate-400">Bat: </span>
-                        <span className="font-semibold text-white">{match.striker} *</span>
-                      </div>
-                      <div className="truncate text-right">
-                        <span className="text-slate-400">Bowl: </span>
-                        <span className="font-semibold text-cricket-400">{match.currentBowler}</span>
-                      </div>
-                    </div>
-
-                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex gap-1.5">
-                        {match.recentBalls.slice(-6).map((b, i) => (
-                          <span
-                            key={`${b}-${i}`}
-                            className={`flex h-7 min-w-[1.75rem] items-center justify-center rounded-md px-1.5 text-[11px] font-bold ${
-                              b === 'W'
-                                ? 'bg-rose-500/20 text-rose-400'
-                                : b === '6'
-                                ? 'bg-cricket-500/25 text-cricket-300'
-                                : b === '4'
-                                ? 'bg-sky-500/20 text-sky-300'
-                                : 'bg-slate-800 text-slate-300'
-                            }`}
-                          >
-                            {b}
-                          </span>
+                    <div className="mt-1 text-xs text-slate-400">{realLive.seriesName}</div>
+                    {realLive.scores.length > 0 && (
+                      <div className="mt-3 space-y-1.5 rounded-xl bg-navy-900/90 p-3 text-xs">
+                        {realLive.scores.map((s, i) => (
+                          <div key={i} className="flex justify-between">
+                            <span className="text-slate-300">{s.inning}</span>
+                            <span className="font-bold text-white">
+                              {s.runs}/{s.wickets} ({s.overs})
+                            </span>
+                          </div>
                         ))}
                       </div>
+                    )}
+                    <p className="mt-3 text-xs text-slate-300">{realLive.statusText}</p>
+                    <Link
+                      href="/matches"
+                      className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-cricket-400 hover:underline"
+                    >
+                      All Live &amp; Scheduled Matches
+                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Link>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold uppercase tracking-wider text-slate-400">
+                        Live Status
+                      </span>
+                      <span className="rounded-full bg-slate-800 px-2.5 py-0.5 font-semibold text-slate-300">
+                        NO LIVE MATCH
+                      </span>
+                    </div>
+                    <h2 className="mt-3 text-lg font-bold text-white">
+                      No real live match right now
+                    </h2>
+                    <p className="mt-1 text-xs text-slate-400">
+                      Here&apos;s what&apos;s scheduled next for today and tomorrow:
+                    </p>
+
+                    <div className="mt-4 space-y-2.5">
+                      {(todayList.slice(0, 1).concat(tomorrowList.slice(0, 1))).map((m) => (
+                        <div
+                          key={m.id}
+                          className="rounded-xl border border-slate-800 bg-navy-900/80 p-3 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-white">
+                              {m.team1} vs {m.team2}
+                            </span>
+                            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-slate-300">
+                              {m.matchFormat}
+                            </span>
+                          </div>
+                          <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-400">
+                            <Clock className="h-3 w-3" aria-hidden="true" />
+                            {formatIst(m.scheduledStart)}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <Link
+                        href="/matches"
+                        className="inline-flex items-center gap-1 font-semibold text-cricket-400 hover:underline"
+                      >
+                        Today ({todayList.length}) &amp; Tomorrow ({tomorrowList.length})
+                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Link>
                       <Link
                         href="/live"
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-cricket-400 hover:underline"
+                        className="text-slate-400 hover:text-white"
                       >
-                        Full Scorecard
-                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                        Demo Simulator →
                       </Link>
                     </div>
                   </>
-                ) : (
-                  <p className="mt-4 text-xs text-slate-400">
-                    Connect the backend server to see live match updates.
-                  </p>
                 )}
               </div>
             </div>
           </div>
         </section>
 
+        {/* Today & Tomorrow Schedule Strip */}
+        {(todayList.length > 0 || tomorrowList.length > 0) && (
+          <section aria-labelledby="schedule-heading" className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <div className="rounded-3xl border border-slate-800 bg-navy-900/70 p-5 sm:p-6">
+              <div className="mb-4 flex items-center justify-between">
+                <h2 id="schedule-heading" className="text-base font-extrabold text-white">
+                  Today&apos;s Matches ({todayList.length})
+                </h2>
+                <Link href="/matches" className="text-xs font-semibold text-cricket-400 hover:underline">
+                  See all
+                </Link>
+              </div>
+              {todayList.length === 0 ? (
+                <p className="text-xs text-slate-400">No matches scheduled for today.</p>
+              ) : (
+                <div className="space-y-3">
+                  {todayList.slice(0, 3).map((m) => (
+                    <div key={m.id} className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-white">
+                          {m.team1} vs {m.team2}
+                        </span>
+                        <span className="rounded bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-300">
+                          {m.matchFormat}
+                        </span>
+                      </div>
+                      <div className="mt-1 text-slate-400">{m.seriesName}</div>
+                      <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-slate-400">
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="h-3 w-3" /> {formatIst(m.scheduledStart)}
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <MapPin className="h-3 w-3" /> {m.venue}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-3xl border border-slate-800 bg-navy-900/70 p-5 sm:p-6">
+              <div className="mb-4 flex items-center justify-between">
+                <h2 className="text-base font-extrabold text-white">
+                  Tomorrow&apos;s Matches ({tomorrowList.length})
+                </h2>
+                <Link href="/matches" className="text-xs font-semibold text-cricket-400 hover:underline">
+                  See all
+                </Link>
+              </div>
+              {tomorrowList.length === 0 ? (
+                <p className="text-xs text-slate-400">No matches scheduled for tomorrow.</p>
+              ) : (
+                <div className="space-y-3">
+                  {tomorrowList.slice(0, 3).map((m) => (
+                    <div key={m.id} className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-white">
+                          {m.team1} vs {m.team2}
+                        </span>
+                        <span className="rounded bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-300">
+                          {m.matchFormat}
+                        </span>
+                      </div>
+                      <div className="mt-1 text-slate-400">{m.seriesName}</div>
+                      <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-slate-400">
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="h-3 w-3" /> {formatIst(m.scheduledStart)}
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <MapPin className="h-3 w-3" /> {m.venue}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
         {/* Feature Launcher Section — Separate button for every feature */}
         <section aria-labelledby="features-heading" className="space-y-5">
-          <div className="flex flex-wrap items-end justify-between gap-2">
-            <div>
-              <h2 id="features-heading" className="text-xl font-extrabold text-white sm:text-2xl">
-                Explore Features
-              </h2>
-              <p className="mt-1 text-xs text-slate-400 sm:text-sm">
-                Select any feature below to open its dedicated view.
-              </p>
-            </div>
+          <div>
+            <h2 id="features-heading" className="text-xl font-extrabold text-white sm:text-2xl">
+              Explore Features
+            </h2>
+            <p className="mt-1 text-xs text-slate-400 sm:text-sm">
+              Select any feature below to open its dedicated view.
+            </p>
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -338,7 +468,7 @@ export default function HomePage() {
             <ShieldCheck className="h-5 w-5 text-sky-400" aria-hidden="true" />
             <h3 className="mt-3 text-sm font-bold text-white">Safe, Moderated Community</h3>
             <p className="mt-1 text-xs leading-relaxed text-slate-400">
-              JWT-authenticated roles, AI-moderated fan chat, rate limiting, and customizable fan profiles.
+              Password + Email OTP auth, AI-moderated fan chat, rate limiting, and customizable fan profiles.
             </p>
           </div>
         </section>

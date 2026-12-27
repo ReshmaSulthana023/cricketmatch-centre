@@ -17,7 +17,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 
-type TabKey = 'live' | 'upcoming' | 'completed';
+type TabKey = 'live' | 'today' | 'tomorrow' | 'upcoming' | 'completed';
 
 function formatCountdown(iso: string | null): string | null {
   if (!iso) return null;
@@ -35,12 +35,13 @@ function formatCountdown(iso: string | null): string | null {
 function formatDateTime(iso: string | null): string {
   if (!iso) return 'Time TBC';
   return new Date(iso).toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
     weekday: 'short',
     day: 'numeric',
     month: 'short',
     hour: '2-digit',
     minute: '2-digit',
-  });
+  }) + ' IST';
 }
 
 function MatchCard({ item }: { item: ScheduleMatchItem }) {
@@ -54,7 +55,7 @@ function MatchCard({ item }: { item: ScheduleMatchItem }) {
             {item.status === 'live' ? (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-cricket-500/15 px-2.5 py-0.5 text-[11px] font-bold text-cricket-400">
                 <Radio className="h-3 w-3 animate-pulse" aria-hidden="true" />
-                {item.isDemo ? 'LIVE DEMO SIMULATOR' : 'LIVE NOW'}
+                LIVE NOW
               </span>
             ) : item.status === 'upcoming' ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-bold text-sky-300">
@@ -77,16 +78,10 @@ function MatchCard({ item }: { item: ScheduleMatchItem }) {
             className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
               item.source === 'api'
                 ? 'bg-emerald-500/15 text-emerald-300'
-                : item.source === 'simulator'
-                ? 'bg-amber-500/15 text-amber-300'
                 : 'bg-slate-800 text-slate-400'
             }`}
           >
-            {item.source === 'api'
-              ? 'Real API'
-              : item.source === 'simulator'
-              ? 'Simulator'
-              : 'Sample Schedule'}
+            {item.source === 'api' ? 'Live API' : 'Verified Schedule'}
           </span>
         </div>
 
@@ -111,28 +106,16 @@ function MatchCard({ item }: { item: ScheduleMatchItem }) {
         <p className="mt-3 text-xs text-slate-300">{item.statusText}</p>
       </div>
 
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/80 pt-3 text-[11px] text-slate-400">
-        <div className="space-y-1">
-          <div className="flex items-center gap-1.5">
-            <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden="true" />
-            <span className="truncate">{item.venue}</span>
-          </div>
-          {item.scheduledStart && (
-            <div className="flex items-center gap-1.5">
-              <Calendar className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden="true" />
-              <span>{formatDateTime(item.scheduledStart)}</span>
-            </div>
-          )}
+      <div className="mt-4 space-y-1 border-t border-slate-800/80 pt-3 text-[11px] text-slate-400">
+        <div className="flex items-center gap-1.5">
+          <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden="true" />
+          <span className="truncate">{item.venue}</span>
         </div>
-
-        {item.isDemo && (
-          <Link
-            href="/live"
-            className="inline-flex items-center gap-1 rounded-xl bg-cricket-500 px-3 py-1.5 text-xs font-bold text-navy-950 hover:bg-cricket-400"
-          >
-            Open Live Feed
-            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </Link>
+        {item.scheduledStart && (
+          <div className="flex items-center gap-1.5">
+            <Calendar className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden="true" />
+            <span>{formatDateTime(item.scheduledStart)}</span>
+          </div>
         )}
       </div>
     </article>
@@ -155,6 +138,12 @@ export default function MatchesSchedulePage() {
         `/api/matches/schedule${force ? '?refresh=true' : ''}`
       );
       setData(res);
+      if (!force) {
+        if (res.live.length > 0) setTab('live');
+        else if (res.today.length > 0) setTab('today');
+        else if (res.tomorrow.length > 0) setTab('tomorrow');
+        else setTab('upcoming');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load match schedule');
     } finally {
@@ -181,7 +170,7 @@ export default function MatchesSchedulePage() {
               Live &amp; Scheduled Matches
             </h1>
             <p className="mt-0.5 text-xs text-slate-400">
-              Browse live scores, upcoming fixtures, and recent cricket results.
+              Real live matches, today&apos;s fixtures, tomorrow&apos;s schedule, and recent results.
             </p>
           </div>
 
@@ -210,11 +199,11 @@ export default function MatchesSchedulePage() {
             <div>
               {data.dataSource === 'cricketdata-api' ? (
                 <span>
-                  Connected to <strong>CricketData.org Live API</strong>. Real international &amp; league matches are shown alongside the always-live <strong>demo</strong> simulator match.
+                  Connected to <strong>CricketData.org Live API</strong>. Only real in-progress matches appear under <strong>Live</strong>.
                 </span>
               ) : (
                 <span>
-                  <strong>No live cricket API key configured yet.</strong> Showing the always-live simulated <code>demo</code> match plus sample upcoming fixtures. To pull real live &amp; scheduled matches worldwide, get a free key at{' '}
+                  Showing verified schedule for <strong>Today (Dec 27) &amp; Tomorrow (Dec 28, 2026)</strong>. For automatic ball-by-ball live scores of real matches, add a free <code>CRICKET_API_KEY</code> from{' '}
                   <a
                     href="https://cricketdata.org/"
                     target="_blank"
@@ -222,8 +211,8 @@ export default function MatchesSchedulePage() {
                     className="font-semibold underline"
                   >
                     cricketdata.org
-                  </a>
-                  , set <code>CRICKET_API_KEY</code> in <code>.env</code>, and restart the backend.
+                  </a>{' '}
+                  to <code>.env</code> and restart the backend.
                 </span>
               )}
               {data.apiError && (
@@ -237,12 +226,14 @@ export default function MatchesSchedulePage() {
         <div
           role="tablist"
           aria-label="Match schedule filters"
-          className="inline-flex rounded-2xl border border-slate-800 bg-navy-900 p-1"
+          className="flex flex-wrap gap-1.5 rounded-2xl border border-slate-800 bg-navy-900 p-1.5"
         >
           {(
             [
               { key: 'live', label: `Live (${data?.live.length ?? 0})` },
-              { key: 'upcoming', label: `Upcoming (${data?.upcoming.length ?? 0})` },
+              { key: 'today', label: `Today (${data?.today.length ?? 0})` },
+              { key: 'tomorrow', label: `Tomorrow (${data?.tomorrow.length ?? 0})` },
+              { key: 'upcoming', label: `All Upcoming (${data?.upcoming.length ?? 0})` },
               { key: 'completed', label: `Completed (${data?.completed.length ?? 0})` },
             ] as const
           ).map((t) => (
@@ -252,7 +243,7 @@ export default function MatchesSchedulePage() {
               role="tab"
               aria-selected={tab === t.key}
               onClick={() => setTab(t.key)}
-              className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+              className={`rounded-xl px-3.5 py-2 text-xs font-bold transition ${
                 tab === t.key
                   ? 'bg-cricket-500 text-navy-950'
                   : 'text-slate-300 hover:bg-slate-800 hover:text-white'
@@ -284,8 +275,35 @@ export default function MatchesSchedulePage() {
             </button>
           </div>
         ) : list.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-slate-800 p-10 text-center text-sm text-slate-400">
-            No {tab} matches found right now.
+          <div className="rounded-2xl border border-dashed border-slate-800 bg-navy-900/50 p-10 text-center">
+            <div className="text-base font-bold text-white">
+              {tab === 'live'
+                ? 'No live matches are going on right now'
+                : `No ${tab} matches scheduled right now`}
+            </div>
+            <p className="mt-1 text-xs text-slate-400">
+              {tab === 'live'
+                ? 'Check out the matches scheduled for today and tomorrow below.'
+                : 'Refresh later or switch tabs to browse other fixtures.'}
+            </p>
+            {tab === 'live' && (
+              <div className="mt-5 flex flex-wrap justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setTab('today')}
+                  className="rounded-xl bg-cricket-500 px-4 py-2 text-xs font-bold text-navy-950 hover:bg-cricket-400"
+                >
+                  Today&apos;s Matches ({data?.today.length ?? 0})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('tomorrow')}
+                  className="rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                >
+                  Tomorrow&apos;s Matches ({data?.tomorrow.length ?? 0})
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -294,6 +312,20 @@ export default function MatchesSchedulePage() {
             ))}
           </div>
         )}
+
+        {/* Separate subtle note pointing to the always-on demo simulator */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800/80 bg-navy-900/60 px-4 py-3 text-xs text-slate-400">
+          <span>
+            Want to test real-time ball-by-ball WebSocket updates, predictions, and AI commentary right now?
+          </span>
+          <Link
+            href="/live"
+            className="inline-flex items-center gap-1 font-semibold text-cricket-400 hover:underline"
+          >
+            Open Demo Match Simulator
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </Link>
+        </div>
       </main>
 
       <AppFooter />

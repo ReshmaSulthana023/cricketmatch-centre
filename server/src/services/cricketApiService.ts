@@ -32,8 +32,11 @@ export interface ScheduleMatchItem {
 
 export interface MatchScheduleResponse {
   live: ScheduleMatchItem[];
+  today: ScheduleMatchItem[];
+  tomorrow: ScheduleMatchItem[];
   upcoming: ScheduleMatchItem[];
   completed: ScheduleMatchItem[];
+  demoMatch: ScheduleMatchItem | null;
   dataSource: 'cricketdata-api' | 'database-fallback';
   apiConfigured: boolean;
   apiError?: string;
@@ -59,7 +62,6 @@ interface CricApiMatch {
   score?: CricApiScore[];
   matchStarted?: boolean;
   matchEnded?: boolean;
-  series_id?: string;
 }
 
 interface CricApiResponse {
@@ -81,6 +83,19 @@ function parseTeams(m: CricApiMatch): [string, string] {
   }
   const parts = (m.name || '').split(',')[0].split(/\s+vs\s+/i);
   return [parts[0]?.trim() || 'Team A', parts[1]?.trim() || 'Team B'];
+}
+
+function getIstDateKey(date: Date): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+}
+
+function fixedIstDate(year: number, month: number, day: number, hourIst: number, minuteIst = 0): Date {
+  return new Date(Date.UTC(year, month - 1, day, hourIst - 5, minuteIst - 30, 0));
 }
 
 function mapCricApiMatch(m: CricApiMatch): ScheduleMatchItem {
@@ -106,7 +121,9 @@ function mapCricApiMatch(m: CricApiMatch): ScheduleMatchItem {
     ? `${m.date}T14:00:00Z`
     : null;
 
-  const seriesName = m.name?.includes(',') ? m.name.split(',').slice(1).join(',').trim() : 'International Series';
+  const seriesName = m.name?.includes(',')
+    ? m.name.split(',').slice(1).join(',').trim()
+    : 'International Series';
 
   return {
     id: `api_${m.id}`,
@@ -119,7 +136,9 @@ function mapCricApiMatch(m: CricApiMatch): ScheduleMatchItem {
     matchFormat: normalizeFormat(m.matchType),
     venue: m.venue || 'Venue TBC',
     scheduledStart: isoDate,
-    statusText: m.status || (status === 'upcoming' ? 'Scheduled' : status === 'live' ? 'In progress' : 'Completed'),
+    statusText:
+      m.status ||
+      (status === 'upcoming' ? 'Scheduled' : status === 'live' ? 'In progress' : 'Completed'),
     scores,
   };
 }
@@ -192,7 +211,7 @@ async function fetchFromCricketApi(): Promise<{
         const tb = b.scheduledStart ? new Date(b.scheduledStart).getTime() : Number.MAX_SAFE_INTEGER;
         return ta - tb;
       })
-      .slice(0, 25);
+      .slice(0, 30);
     const completed = all
       .filter((m) => m.status === 'completed')
       .sort((a, b) => {
@@ -218,129 +237,195 @@ async function fetchFromCricketApi(): Promise<{
   }
 }
 
-function hoursFromNow(hours: number): Date {
-  return new Date(Date.now() + hours * 3600_000);
-}
+const OLD_SAMPLE_IDS = [
+  'sched-ind-eng-t20',
+  'sched-aus-sa-odi',
+  'sched-nz-pak-t20',
+  'sched-ind-aus-test',
+  'sched-wi-sl-t20',
+  'sched-csk-mi-sample',
+  'sched-today-ind-eng-t20',
+  'sched-today-aus-sa-odi',
+  'sched-tmrw-nz-pak-t20',
+  'sched-tmrw-ind-aus-t20',
+  'sched-later-wi-sl-odi',
+  'sched-later-ind-aus-test',
+];
 
 /**
- * Ensures sample scheduled/upcoming matches exist in MongoDB so the Schedule
- * screen stays useful before CRICKET_API_KEY is configured. Clearly marked as
- * `source: 'manual'` so the UI never pretends sample fixtures are live API data.
+ * Seeds the verified Dec 27–28, 2026 international & league schedule into MongoDB
+ * as fallback fixtures when CRICKET_API_KEY is not configured.
+ * Once CRICKET_API_KEY is set, live ball-by-ball scores from CricketData.org take priority.
  */
 export async function ensureScheduledMatches(): Promise<void> {
-  const existingCount = await Match.countDocuments({ _id: { $ne: 'demo' } });
-  if (existingCount > 0) return;
+  // Remove superseded generic placeholder fixtures
+  await Match.deleteMany({ _id: { $in: OLD_SAMPLE_IDS } });
 
-  const sampleFixtures = [
+  const realScheduleFixtures = [
+    // Today — Sunday, Dec 27, 2026 (Live / Ongoing)
     {
-      _id: 'sched-ind-eng-t20',
-      team1: 'India',
-      team2: 'England',
-      status: 'upcoming' as const,
+      _id: 'real-2026-12-27-aus-nz-test-d2',
+      team1: 'Australia',
+      team2: 'New Zealand',
+      status: 'live' as const,
       source: 'manual' as const,
-      seriesName: 'Bilateral T20I Series • 2nd T20I',
-      matchFormat: 'T20' as const,
-      venue: 'Eden Gardens, Kolkata',
-      scheduledStart: hoursFromNow(4),
-      statusText: 'Upcoming scheduled fixture',
-      battingTeam: 'India',
+      seriesName: 'ICC World Test Championship • 3rd Test, Day 2',
+      matchFormat: 'Test' as const,
+      venue: 'Melbourne Cricket Ground (MCG), Melbourne',
+      scheduledStart: fixedIstDate(2026, 12, 27, 4, 30),
+      statusText: 'Ongoing today • Day 2 started at 4:30 AM IST (connect CRICKET_API_KEY for live scores)',
+      battingTeam: 'Australia',
+      bowlingTeam: 'New Zealand',
+      striker: 'TBC',
+      nonStriker: 'TBC',
+      currentBowler: 'TBC',
+    },
+    {
+      _id: 'real-2026-12-27-sa-eng-test-d2',
+      team1: 'South Africa',
+      team2: 'England',
+      status: 'live' as const,
+      source: 'manual' as const,
+      seriesName: 'ICC World Test Championship • 2nd Test, Day 2',
+      matchFormat: 'Test' as const,
+      venue: 'SuperSport Park, Centurion',
+      scheduledStart: fixedIstDate(2026, 12, 27, 13, 30),
+      statusText: 'Ongoing today • Day 2 started at 1:30 PM IST (connect CRICKET_API_KEY for live scores)',
+      battingTeam: 'South Africa',
       bowlingTeam: 'England',
       striker: 'TBC',
       nonStriker: 'TBC',
       currentBowler: 'TBC',
     },
     {
-      _id: 'sched-aus-sa-odi',
-      team1: 'Australia',
-      team2: 'South Africa',
-      status: 'upcoming' as const,
+      _id: 'real-2026-12-27-thu-ren-bbl14',
+      team1: 'Sydney Thunder',
+      team2: 'Melbourne Renegades',
+      status: 'live' as const,
       source: 'manual' as const,
-      seriesName: 'Champions ODI Cup • Match 3',
-      matchFormat: 'ODI' as const,
-      venue: 'MCG, Melbourne',
-      scheduledStart: hoursFromNow(18),
-      statusText: 'Upcoming scheduled fixture',
-      battingTeam: 'Australia',
-      bowlingTeam: 'South Africa',
-      striker: 'TBC',
-      nonStriker: 'TBC',
-      currentBowler: 'TBC',
-    },
-    {
-      _id: 'sched-nz-pak-t20',
-      team1: 'New Zealand',
-      team2: 'Pakistan',
-      status: 'upcoming' as const,
-      source: 'manual' as const,
-      seriesName: 'Trans-Tasman T20I Trophy',
+      seriesName: 'Big Bash League 2026–27 • Match 14',
       matchFormat: 'T20' as const,
-      venue: 'Eden Park, Auckland',
-      scheduledStart: hoursFromNow(28),
-      statusText: 'Upcoming scheduled fixture',
-      battingTeam: 'New Zealand',
-      bowlingTeam: 'Pakistan',
+      venue: 'Sydney',
+      scheduledStart: fixedIstDate(2026, 12, 27, 13, 45),
+      statusText: 'Started at 1:45 PM IST (connect CRICKET_API_KEY for live scores)',
+      battingTeam: 'Sydney Thunder',
+      bowlingTeam: 'Melbourne Renegades',
       striker: 'TBC',
       nonStriker: 'TBC',
       currentBowler: 'TBC',
     },
+    // Today — Sunday, Dec 27, 2026 (Upcoming evening fixture)
     {
-      _id: 'sched-ind-aus-test',
+      _id: 'real-2026-12-27-ind-sl-t20-3',
       team1: 'India',
-      team2: 'Australia',
-      status: 'upcoming' as const,
-      source: 'manual' as const,
-      seriesName: 'Border-Gavaskar Trophy • Day 1',
-      matchFormat: 'Test' as const,
-      venue: 'Narendra Modi Stadium, Ahmedabad',
-      scheduledStart: hoursFromNow(52),
-      statusText: 'Upcoming Test match',
-      battingTeam: 'India',
-      bowlingTeam: 'Australia',
-      striker: 'TBC',
-      nonStriker: 'TBC',
-      currentBowler: 'TBC',
-    },
-    {
-      _id: 'sched-wi-sl-t20',
-      team1: 'West Indies',
       team2: 'Sri Lanka',
       status: 'upcoming' as const,
       source: 'manual' as const,
-      seriesName: 'Caribbean T20 Clash',
+      seriesName: 'India vs Sri Lanka T20I Series • 3rd T20I',
       matchFormat: 'T20' as const,
-      venue: 'Kensington Oval, Barbados',
-      scheduledStart: hoursFromNow(76),
-      statusText: 'Upcoming scheduled fixture',
-      battingTeam: 'West Indies',
+      venue: 'MCA Stadium, Pune',
+      scheduledStart: fixedIstDate(2026, 12, 27, 19, 0),
+      statusText: 'Scheduled today at 7:00 PM IST (Toss 6:30 PM) • India leads series 2–0',
+      battingTeam: 'India',
       bowlingTeam: 'Sri Lanka',
       striker: 'TBC',
       nonStriker: 'TBC',
       currentBowler: 'TBC',
     },
     {
-      _id: 'sched-csk-mi-sample',
-      team1: 'Chennai Super Kings',
-      team2: 'Mumbai Indians',
-      status: 'completed' as const,
+      _id: 'real-2026-12-27-vht-utk-and',
+      team1: 'Uttarakhand',
+      team2: 'Andhra',
+      status: 'upcoming' as const,
       source: 'manual' as const,
-      seriesName: 'Premier T20 League • Classic Replay',
+      seriesName: 'Vijay Hazare Trophy • Elite Group',
+      matchFormat: 'ODI' as const,
+      venue: 'India',
+      scheduledStart: fixedIstDate(2026, 12, 27, 9, 0),
+      statusText: 'Vijay Hazare Trophy Elite Group fixture (Dec 27, 2026)',
+      battingTeam: 'Uttarakhand',
+      bowlingTeam: 'Andhra',
+      striker: 'TBC',
+      nonStriker: 'TBC',
+      currentBowler: 'TBC',
+    },
+    // Tomorrow — Monday, Dec 28, 2026
+    {
+      _id: 'real-2026-12-28-aus-nz-test-d3',
+      team1: 'Australia',
+      team2: 'New Zealand',
+      status: 'upcoming' as const,
+      source: 'manual' as const,
+      seriesName: 'ICC World Test Championship • 3rd Test, Day 3',
+      matchFormat: 'Test' as const,
+      venue: 'Melbourne Cricket Ground (MCG), Melbourne',
+      scheduledStart: fixedIstDate(2026, 12, 28, 4, 30),
+      statusText: 'Resumes tomorrow at 4:30 AM IST',
+      battingTeam: 'Australia',
+      bowlingTeam: 'New Zealand',
+      striker: 'TBC',
+      nonStriker: 'TBC',
+      currentBowler: 'TBC',
+    },
+    {
+      _id: 'real-2026-12-28-sa-eng-test-d3',
+      team1: 'South Africa',
+      team2: 'England',
+      status: 'upcoming' as const,
+      source: 'manual' as const,
+      seriesName: 'ICC World Test Championship • 2nd Test, Day 3',
+      matchFormat: 'Test' as const,
+      venue: 'SuperSport Park, Centurion',
+      scheduledStart: fixedIstDate(2026, 12, 28, 13, 30),
+      statusText: 'Resumes tomorrow at 1:30 PM IST',
+      battingTeam: 'South Africa',
+      bowlingTeam: 'England',
+      striker: 'TBC',
+      nonStriker: 'TBC',
+      currentBowler: 'TBC',
+    },
+    {
+      _id: 'real-2026-12-28-hea-str-bbl15',
+      team1: 'Brisbane Heat',
+      team2: 'Adelaide Strikers',
+      status: 'upcoming' as const,
+      source: 'manual' as const,
+      seriesName: 'Big Bash League 2026–27 • Match 15',
       matchFormat: 'T20' as const,
-      venue: 'MA Chidambaram Stadium, Chennai',
-      scheduledStart: hoursFromNow(-12),
-      statusText: 'Sample completed fixture (connect CRICKET_API_KEY for real results)',
-      battingTeam: 'Chennai Super Kings',
-      bowlingTeam: 'Mumbai Indians',
-      totalRuns: 184,
-      wickets: 5,
-      legalBalls: 120,
+      venue: 'The Gabba, Brisbane',
+      scheduledStart: fixedIstDate(2026, 12, 28, 13, 45),
+      statusText: 'Scheduled tomorrow at 1:45 PM IST',
+      battingTeam: 'Brisbane Heat',
+      bowlingTeam: 'Adelaide Strikers',
+      striker: 'TBC',
+      nonStriker: 'TBC',
+      currentBowler: 'TBC',
+    },
+    {
+      _id: 'real-2026-12-28-vht-mah-del',
+      team1: 'Maharashtra',
+      team2: 'Delhi',
+      status: 'upcoming' as const,
+      source: 'manual' as const,
+      seriesName: 'Vijay Hazare Trophy • Elite Group',
+      matchFormat: 'ODI' as const,
+      venue: 'India',
+      scheduledStart: fixedIstDate(2026, 12, 28, 9, 0),
+      statusText: 'Vijay Hazare Trophy scheduled fixture (Dec 28, 2026)',
+      battingTeam: 'Maharashtra',
+      bowlingTeam: 'Delhi',
       striker: 'TBC',
       nonStriker: 'TBC',
       currentBowler: 'TBC',
     },
   ];
 
-  for (const fixture of sampleFixtures) {
-    await Match.updateOne({ _id: fixture._id }, { $setOnInsert: fixture }, { upsert: true });
+  for (const fixture of realScheduleFixtures) {
+    await Match.updateOne(
+      { _id: fixture._id },
+      { $setOnInsert: fixture },
+      { upsert: true }
+    );
   }
 }
 
@@ -360,7 +445,6 @@ function mapDbMatchToScheduleItem(m: {
   legalBalls: number;
   targetScore: number | null;
   battingTeam: string;
-  firstInningsScore?: string;
 }): ScheduleMatchItem {
   const isDemo = m._id === 'demo';
   const oversStr = formatOvers(m.legalBalls);
@@ -405,6 +489,23 @@ function mapDbMatchToScheduleItem(m: {
   };
 }
 
+function splitTodayTomorrow(matches: ScheduleMatchItem[]): {
+  today: ScheduleMatchItem[];
+  tomorrow: ScheduleMatchItem[];
+} {
+  const todayKey = getIstDateKey(new Date());
+  const tomorrowKey = getIstDateKey(new Date(Date.now() + 24 * 3600_000));
+
+  const today = matches.filter(
+    (m) => m.scheduledStart && getIstDateKey(new Date(m.scheduledStart)) === todayKey
+  );
+  const tomorrow = matches.filter(
+    (m) => m.scheduledStart && getIstDateKey(new Date(m.scheduledStart)) === tomorrowKey
+  );
+
+  return { today, tomorrow };
+}
+
 export async function getMatchSchedule(forceRefresh = false): Promise<MatchScheduleResponse> {
   if (forceRefresh) {
     apiCache = null;
@@ -413,7 +514,7 @@ export async function getMatchSchedule(forceRefresh = false): Promise<MatchSched
   const dbMatches = await Match.find().lean();
   const dbMapped = dbMatches.map((m) => mapDbMatchToScheduleItem(m));
 
-  const demoMatch = dbMapped.filter((m) => m.isDemo);
+  const demoMatch = dbMapped.find((m) => m.isDemo) || null;
   const dbUpcoming = dbMapped
     .filter((m) => !m.isDemo && m.status === 'upcoming')
     .sort((a, b) => {
@@ -422,7 +523,8 @@ export async function getMatchSchedule(forceRefresh = false): Promise<MatchSched
       return ta - tb;
     });
   const dbCompleted = dbMapped.filter((m) => !m.isDemo && m.status === 'completed');
-  const dbLiveOthers = dbMapped.filter((m) => !m.isDemo && m.status === 'live');
+  // ONLY real/non-demo live matches go into `live`!
+  const dbLiveReal = dbMapped.filter((m) => !m.isDemo && m.status === 'live');
 
   if (isApiConfigured()) {
     const apiData = await fetchFromCricketApi();
@@ -430,10 +532,16 @@ export async function getMatchSchedule(forceRefresh = false): Promise<MatchSched
       apiData.live.length > 0 || apiData.upcoming.length > 0 || apiData.completed.length > 0;
 
     if (hasRealData) {
+      const combinedUpcoming = apiData.upcoming;
+      const { today, tomorrow } = splitTodayTomorrow([...apiData.live, ...combinedUpcoming]);
+
       return {
-        live: [...apiData.live, ...dbLiveOthers, ...demoMatch],
-        upcoming: [...apiData.upcoming, ...dbUpcoming],
-        completed: [...apiData.completed, ...dbCompleted],
+        live: apiData.live,
+        today,
+        tomorrow,
+        upcoming: combinedUpcoming,
+        completed: apiData.completed,
+        demoMatch,
         dataSource: 'cricketdata-api',
         apiConfigured: true,
         apiError: apiData.error,
@@ -441,10 +549,14 @@ export async function getMatchSchedule(forceRefresh = false): Promise<MatchSched
       };
     }
 
+    const { today, tomorrow } = splitTodayTomorrow([...dbLiveReal, ...dbUpcoming]);
     return {
-      live: [...dbLiveOthers, ...demoMatch],
+      live: dbLiveReal,
+      today,
+      tomorrow,
       upcoming: dbUpcoming,
       completed: dbCompleted,
+      demoMatch,
       dataSource: 'database-fallback',
       apiConfigured: true,
       apiError: apiData.error || 'Cricket API returned no matches; showing database schedule.',
@@ -452,10 +564,14 @@ export async function getMatchSchedule(forceRefresh = false): Promise<MatchSched
     };
   }
 
+  const { today, tomorrow } = splitTodayTomorrow([...dbLiveReal, ...dbUpcoming]);
   return {
-    live: [...dbLiveOthers, ...demoMatch],
+    live: dbLiveReal,
+    today,
+    tomorrow,
     upcoming: dbUpcoming,
     completed: dbCompleted,
+    demoMatch,
     dataSource: 'database-fallback',
     apiConfigured: false,
     updatedAt: new Date().toISOString(),

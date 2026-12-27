@@ -33,9 +33,12 @@ Krikbuzz Live is a mobile-first, full-stack, real-time cricket match centre buil
 | `GET /api/health` | Public | Returns `{ "status": "ok", "timestamp": "..." }` |
 | `POST /api/auth/signup` | Public | `{ email, password, name }` → `{ token, user }` (always `fan`) |
 | `POST /api/auth/login` | Public | `{ email, password }` → `{ token, user }` |
-| `GET /api/auth/me` | Bearer | Returns current user payload |
+| `POST /api/auth/otp/request` | Public | `{ email }` → sends 6-digit one-time sign-in code (30s cooldown, dev preview if SMTP unset) |
+| `POST /api/auth/otp/verify` | Public | `{ email, otp, name? }` → verifies OTP and signs in / creates `fan` account |
+| `GET /api/auth/me` | Bearer | Returns full user profile + aggregated fan stats |
+| `PUT /api/auth/profile` | Bearer | Updates safe profile fields (`name`, `favoriteTeam`, `favoritePlayer`, `favoriteFormat`, `bio`, `location`, `favoriteMoment`, `avatarColor`) |
 | `GET /api/matches` | Public | Lists matches with computed `overs`, `runRate`, `requiredRunRate` (optional `?status=live\|upcoming\|completed`) |
-| `GET /api/matches/schedule` | Public | Returns `{ live, upcoming, completed, dataSource, apiConfigured }` — pulls real CricketData.org fixtures when `CRICKET_API_KEY` is set |
+| `GET /api/matches/schedule` | Public | Returns `{ live, today, tomorrow, upcoming, completed, demoMatch, dataSource }` — keeps `demo` separate from real live matches |
 | `POST /api/matches` | Admin | Schedules a custom fixture (`team1`, `team2`, `seriesName`, `matchFormat`, `venue`, `scheduledStart`) |
 | `GET /api/matches/:id` | Public | Single match details + full batting/bowling scorecard |
 | `GET /api/matches/:id/balls?since=<seq>` | Public | `{ balls: [...] }` every ball with `seq > since` in ascending order |

@@ -166,8 +166,11 @@ export interface ScheduleMatchItem {
 
 export interface MatchScheduleResponse {
   live: ScheduleMatchItem[];
+  today: ScheduleMatchItem[];
+  tomorrow: ScheduleMatchItem[];
   upcoming: ScheduleMatchItem[];
   completed: ScheduleMatchItem[];
+  demoMatch: ScheduleMatchItem | null;
   dataSource: 'cricketdata-api' | 'database-fallback';
   apiConfigured: boolean;
   apiError?: string;
