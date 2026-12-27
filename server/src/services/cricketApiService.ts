@@ -900,15 +900,20 @@ async function fetchFromSportmonks(): Promise<{
   const baseUrl = env.sportmonksApiUrl.replace(/\/+$/, '');
   const token = encodeURIComponent(env.sportmonksApiToken.trim());
   const includes = 'localteam,visitorteam,runs,league,venue';
+  const fromDate = new Date(Date.now() - 7 * 24 * 3600_000).toISOString().slice(0, 10);
+  const toDate = new Date(Date.now() + 14 * 24 * 3600_000).toISOString().slice(0, 10);
 
   try {
     const [liveRes, fixRes] = await Promise.all([
       fetch(`${baseUrl}/livescores?api_token=${token}&include=${includes}`, {
         signal: AbortSignal.timeout(8000),
       }),
-      fetch(`${baseUrl}/fixtures?api_token=${token}&include=${includes}&sort=-starting_at`, {
-        signal: AbortSignal.timeout(8000),
-      }),
+      fetch(
+        `${baseUrl}/fixtures?api_token=${token}&include=${includes}&filter[starts_between]=${fromDate},${toDate}`,
+        {
+          signal: AbortSignal.timeout(8000),
+        }
+      ),
     ]);
 
     const liveJson = (await liveRes.json()) as { data?: SportmonksFixture[]; message?: string };
